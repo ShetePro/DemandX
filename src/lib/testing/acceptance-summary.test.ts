@@ -84,7 +84,7 @@ describe('renderAcceptanceSummary', () => {
       }),
     );
 
-    expect(text).toContain('| S5/S6 报告 | 未生成 |');
+    expect(text).toContain('| S5/S6 撰写报告 | 未生成 |');
     expect(text).not.toContain('总分 49/100');
   });
 });

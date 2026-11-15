@@ -55,7 +55,7 @@ describe('RunActivity', () => {
     render(<RunActivity runId={7} initialEvents={[CREATED, S1_STARTED, S1_PROGRESS]} />);
 
     const card = screen.getByRole('group', { name: '实时研究' });
-    expect(card).toHaveTextContent('S1 采集');
+    expect(card).toHaveTextContent('S1 收集资料');
     expect(card).toHaveTextContent('已处理 12/40 · 新来源 5');
     expect(card).toHaveTextContent('进行中');
   });
@@ -119,7 +119,7 @@ describe('RunActivity', () => {
 
     const card = screen.getByRole('group', { name: '实时研究' });
     expect(card).toHaveTextContent('排队中');
-    expect(card).toHaveTextContent('S0 检索角度');
+    expect(card).toHaveTextContent('S0 调研规划');
     expect(card).not.toHaveTextContent('进行中');
   });
 
@@ -146,7 +146,7 @@ describe('RunActivity', () => {
 
     const card = screen.getByRole('group', { name: '实时研究' });
     expect(card).toHaveTextContent('失败原因：SEARCH_UNAVAILABLE');
-    expect(card).toHaveTextContent('S1 采集');
+    expect(card).toHaveTextContent('S1 收集资料');
   });
 
   it('explains a stalled queued run when no worker is online', () => {

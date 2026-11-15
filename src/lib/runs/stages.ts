@@ -7,13 +7,13 @@ import type { RunStatus, RunStreamState } from './event-reducer';
 
 /** The pipeline stages, named as the worker and the report describe them. */
 export const RUN_STAGES = [
-  { id: 'S0', label: 'S0 检索角度' },
-  { id: 'S1', label: 'S1 采集' },
-  { id: 'S2', label: 'S2 抽取' },
-  { id: 'S3', label: 'S3 聚类' },
-  { id: 'S4', label: 'S4 评级' },
-  { id: 'S5', label: 'S5 报告' },
-  { id: 'S6', label: 'S6 自检' },
+  { id: 'S0', label: 'S0 调研规划' },
+  { id: 'S1', label: 'S1 收集资料' },
+  { id: 'S2', label: 'S2 提取证据' },
+  { id: 'S3', label: 'S3 归纳需求' },
+  { id: 'S4', label: 'S4 评级打分' },
+  { id: 'S5', label: 'S5 撰写报告' },
+  { id: 'S6', label: 'S6 校验自检' },
 ] as const;
 
 /** Reconnect budget; also the threshold for the "disconnected" message. */

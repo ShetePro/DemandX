@@ -25,9 +25,9 @@ describe('StageStepper', () => {
   it('marks the current stage with aria-current', () => {
     render(<StageStepper state={{ stage: 'S1', status: 'running', terminal: false }} {...BASE} />);
 
-    expect(stageItem('S1 采集')).toHaveAttribute('aria-current', 'step');
-    expect(stageItem('S0 检索角度')).not.toHaveAttribute('aria-current');
-    expect(stageItem('S2 抽取')).not.toHaveAttribute('aria-current');
+    expect(stageItem('S1 收集资料')).toHaveAttribute('aria-current', 'step');
+    expect(stageItem('S0 调研规划')).not.toHaveAttribute('aria-current');
+    expect(stageItem('S2 提取证据')).not.toHaveAttribute('aria-current');
   });
 
   it('does not highlight any stage when the stage id is unknown', () => {
@@ -57,7 +57,7 @@ describe('StageStepper', () => {
     );
 
     expect(screen.getByText(/本轮已结束，耗时 30 分钟/)).toBeVisible();
-    expect(stageItem('S6 自检')).toHaveAttribute('data-mark', 'done');
-    expect(stageItem('S6 自检')).not.toHaveAttribute('aria-current');
+    expect(stageItem('S6 校验自检')).toHaveAttribute('data-mark', 'done');
+    expect(stageItem('S6 校验自检')).not.toHaveAttribute('aria-current');
   });
 });

@@ -221,7 +221,7 @@ test.describe('Chat', () => {
 
     // Progress streams inline in the chat; the full card lives in the left deck.
     const inline = page.getByRole('status', { name: `研究进度 run #${runId}` });
-    await expect(inline).toContainText('S1 采集');
+    await expect(inline).toContainText('S1 收集资料');
     await expect(inline).toContainText('进行中');
     await expect(page.getByRole('complementary', { name: '研究卡片' })).toBeVisible();
 

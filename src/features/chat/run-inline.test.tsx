@@ -43,7 +43,7 @@ describe('RunInlineProgress', () => {
     );
 
     const line = screen.getByRole('status', { name: '研究进度 run #7' });
-    expect(line).toHaveTextContent('S1 采集');
+    expect(line).toHaveTextContent('S1 收集资料');
     expect(line).toHaveTextContent('查询失败 库存同步 · 429');
   });
 

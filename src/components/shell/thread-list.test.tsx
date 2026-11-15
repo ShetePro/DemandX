@@ -90,7 +90,7 @@ describe('ThreadList', () => {
     expect(screen.getAllByRole('link')).toHaveLength(3);
 
     expect(row('跨境库存同步工具')).toHaveAttribute('href', '/threads/1');
-    expect(row('跨境库存同步工具')).toHaveTextContent('进行中 · S2 抽取');
+    expect(row('跨境库存同步工具')).toHaveTextContent('进行中 · S2 提取证据');
 
     expect(row('给独立开发者的账单工具')).toHaveTextContent('78 · B');
     expect(row('给独立开发者的账单工具')).toHaveTextContent('已完成');
@@ -120,7 +120,7 @@ describe('ThreadList', () => {
     render(<ThreadList threads={THREADS} onDelete={onDelete} compact />);
 
     expect(row('跨境库存同步工具')).toHaveTextContent('进行中');
-    expect(row('跨境库存同步工具')).not.toHaveTextContent('S2 抽取');
+    expect(row('跨境库存同步工具')).not.toHaveTextContent('S2 提取证据');
   });
 
   it('invites a first research when the database has no conversations', () => {

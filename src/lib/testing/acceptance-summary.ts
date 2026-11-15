@@ -78,10 +78,10 @@ export function renderAcceptanceSummary(summary: AcceptanceSummary): string {
     '',
     '| 阶段 | 结果 | 耗时 |',
     '| --- | --- | ---: |',
-    `| S2 抽取 | 接受 ${stages.accepted} · 拒绝 ${stages.rejected} · 读取失败 ${stages.failedSources} | ${formatMs(timing.S2)} |`,
-    `| S3 聚类 | 机会 ${stages.opportunities} · 独立性不足丢弃 ${stages.dropped} | ${formatMs(timing.S3)} |`,
-    `| S4 评分 | 已评分 ${stages.scored} · 决策：${formatDecisions(stages.decisions)} | ${formatMs(timing.S4)} |`,
-    `| S5/S6 报告 | ${
+    `| S2 提取证据 | 接受 ${stages.accepted} · 拒绝 ${stages.rejected} · 读取失败 ${stages.failedSources} | ${formatMs(timing.S2)} |`,
+    `| S3 归纳需求 | 机会 ${stages.opportunities} · 独立性不足丢弃 ${stages.dropped} | ${formatMs(timing.S3)} |`,
+    `| S4 评级打分 | 已评分 ${stages.scored} · 决策：${formatDecisions(stages.decisions)} | ${formatMs(timing.S4)} |`,
+    `| S5/S6 撰写报告 | ${
       report === null
         ? '未生成'
         : `#${report.id} · 总分 ${report.total}/100 · 可信度 ${report.grade} · 决策 ${report.decision} · claim ${report.claims} · 引用 ${report.citations} · 未知 ${report.unknowns} · ${report.sections} 节`

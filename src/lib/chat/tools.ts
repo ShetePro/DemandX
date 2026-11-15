@@ -149,7 +149,7 @@ async function queryEvidence(
   if (latest.status === 'queued' || latest.status === 'running') {
     return {
       items,
-      note: `run #${latest.id} 正在进行（${latest.stage ?? '排队'}）；证据通过 S2 抽取校验后才会入库，现在检索不到是正常的。`,
+      note: `run #${latest.id} 正在进行（${latest.stage ?? '排队'}）；证据要先经 S2 提取并校验引文，才会入库，现在检索不到是正常的。`,
     };
   }
   if (latest.status === 'failed' || latest.status === 'cancelled') {

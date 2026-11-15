@@ -45,10 +45,10 @@ S3 的 `opportunities` 是追加写入的，重跑会让同一批证据支撑两
 
 | schema 特征 | 阶段 | 假回答 |
 | --- | --- | --- |
-| `items` | S2 抽取 | 从 prompt 正文里取第一句（按 `。！？\n` 切；不足 4 字取前 20 字）作为 quote；signal 依次轮换 `problem → seeking → paying → switching → recurring`；每页 1 条 |
-| `clusters` | S3 聚类 | 取 prompt 中前 6 个 `id=` 的 id，组成 1 个 cluster（固定名称/定位）；prompt 没有 id 时返回空数组 |
-| `acquisition` 等 | S4 评分 | 获客/收入/技术三项都选档位 2，`evidenceIds` 取 prompt 中前 3 个 id |
-| `sections` | S5/S6 报告 | 八节各 1 条 claim，引用 prompt 白名单第一个 id；`finance` 额外一条引用不存在 id 的 claim，用来验证 S5 会把它移进 `unknowns` |
+| `items` | S2 提取证据 | 从 prompt 正文里取第一句（按 `。！？\n` 切；不足 4 字取前 20 字）作为 quote；signal 依次轮换 `problem → seeking → paying → switching → recurring`；每页 1 条 |
+| `clusters` | S3 归纳需求 | 取 prompt 中前 6 个 `id=` 的 id，组成 1 个 cluster（固定名称/定位）；prompt 没有 id 时返回空数组 |
+| `acquisition` 等 | S4 评级打分 | 获客/收入/技术三项都选档位 2，`evidenceIds` 取 prompt 中前 3 个 id |
+| `sections` | S5/S6 撰写报告 | 八节各 1 条 claim，引用 prompt 白名单第一个 id；`finance` 额外一条引用不存在 id 的 claim，用来验证 S5 会把它移进 `unknowns` |
 
 fixture 页面是 3 段虚构中文文本（库存同步场景），每段对应一个独立来源，目的只是让
 S3 的「≥3 个独立来源」闸门有输入。它们不是真实网页，也不应被引用为市场证据。
@@ -87,10 +87,10 @@ S3 的「≥3 个独立来源」闸门有输入。它们不是真实网页，也
 
 | 阶段 | 结果 | 耗时 |
 | --- | --- | ---: |
-| S2 抽取 | 接受 3 · 拒绝 0 · 读取失败 0 | 15 ms |
-| S3 聚类 | 机会 1 · 独立性不足丢弃 0 | 8 ms |
-| S4 评分 | 已评分 1 · 决策：建议先验证，再开发 ×1 | 12 ms |
-| S5/S6 报告 | #31 · 总分 49/100 · 可信度 B · 决策 建议先验证，再开发 · claim 8 · 引用 8 · 未知 1 · 8 节 | 15 ms |
+| S2 提取证据 | 接受 3 · 拒绝 0 · 读取失败 0 | 15 ms |
+| S3 归纳需求 | 机会 1 · 独立性不足丢弃 0 | 8 ms |
+| S4 评级打分 | 已评分 1 · 决策：建议先验证，再开发 ×1 | 12 ms |
+| S5/S6 撰写报告 | #31 · 总分 49/100 · 可信度 B · 决策 建议先验证，再开发 · claim 8 · 引用 8 · 未知 1 · 8 节 | 15 ms |
 
 总耗时：199 ms
 

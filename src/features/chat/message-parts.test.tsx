@@ -98,7 +98,7 @@ describe('MessageParts', () => {
             input: { signal: 'problem' },
             output: {
               items: [],
-              note: 'run 238 正在进行（S1）；证据通过 S2 抽取校验后才会入库，现在检索不到是正常的。',
+              note: 'run 238 正在进行（S1）；证据通过 S2 提取并校验引文后才会入库，现在检索不到是正常的。',
             },
           },
           {
@@ -108,7 +108,7 @@ describe('MessageParts', () => {
             input: { signal: 'switching' },
             output: {
               items: [],
-              note: 'run 238 正在进行（S1）；证据通过 S2 抽取校验后才会入库，现在检索不到是正常的。',
+              note: 'run 238 正在进行（S1）；证据通过 S2 提取并校验引文后才会入库，现在检索不到是正常的。',
             },
           },
         ])}
@@ -118,7 +118,7 @@ describe('MessageParts', () => {
     expect(screen.getByText('证据检索')).toBeVisible();
     expect(screen.getByText('· 2 次')).toBeVisible();
     expect(screen.getByText(/检索条件：信号 问题；信号 切换/)).toBeVisible();
-    expect(screen.getByText(/S2 抽取校验后才会入库/)).toBeVisible();
+    expect(screen.getByText(/S2 提取并校验引文后才会入库/)).toBeVisible();
   });
 
   it('tags conclusions and inferences so the answer has a hierarchy', () => {
