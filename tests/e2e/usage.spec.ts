@@ -116,11 +116,38 @@ test.describe('用量页', () => {
     await expect(page.locator('.recharts-bar')).toHaveCount(2);
   });
 
+  test('区间 tab 切换统计窗口', async ({ page }) => {
+    await page.goto('/settings/usage');
+
+    // 本月 is the default, so the page already reports a bounded window.
+    await expect(page.getByRole('link', { name: '本月' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByText('本月 1 日起').first()).toBeVisible();
+
+    await page.getByRole('link', { name: '今日' }).click();
+
+    await expect(page).toHaveURL(/range=today/);
+    await expect(page.getByRole('link', { name: '今日' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByText('今日 00:00 起（按小时分桶）').first()).toBeVisible();
+    // 今日 is bucketed by hour, so the card says so rather than "每天一个点".
+    await expect(page.getByText(/每小时一个点/)).toBeVisible();
+
+    // 全部 has no lower bound and reads the whole ledger.
+    await page.getByRole('link', { name: '全部' }).click();
+    await expect(page).toHaveURL(/range=all/);
+    await expect(page.getByText('全部已记录调用').first()).toBeVisible();
+
+    // A stale or hand-edited value falls back to 本月 instead of erroring.
+    await page.goto('/settings/usage?range=year');
+    await expect(page.getByRole('link', { name: '本月' })).toHaveAttribute('aria-current', 'page');
+  });
+
   test('侧边栏进入用量页', async ({ page }) => {
     await page.goto('/settings/llm');
     await page.getByRole('link', { name: '用量' }).click();
 
     await expect(page).toHaveURL(/\/settings\/usage$/);
-    await expect(page.getByText('按模型统计最近 30 天', { exact: false })).toBeVisible();
+    // The header states the window the numbers cover, so a reader never has to
+    // guess whether they are looking at today or the whole month.
+    await expect(page.getByText('按模型统计调用与 token（本月 1 日起）')).toBeVisible();
   });
 });

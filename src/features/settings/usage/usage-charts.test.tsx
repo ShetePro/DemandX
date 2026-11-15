@@ -37,6 +37,23 @@ describe('UsageLineChart aggregate bucket', () => {
   });
 });
 
+describe('UsageLineChart axis labels', () => {
+  it('draws the short label for each bucket instead of the raw key', async () => {
+    const { container } = render(
+      <UsageLineChart
+        rows={ROWS}
+        series={['grok-4.7']}
+        labels={new Map([['2026-11-14', '11-14'], ['2026-11-15', '11-15']])}
+      />,
+    );
+
+    await waitFor(() => expect(container.querySelector('svg')).not.toBeNull());
+
+    expect(container.textContent).toContain('11-14');
+    expect(container.textContent).not.toContain('2026-11-14');
+  });
+});
+
 describe('UsageBarChart', () => {
   it('stacks input and output tokens per model', async () => {
     const { container } = render(

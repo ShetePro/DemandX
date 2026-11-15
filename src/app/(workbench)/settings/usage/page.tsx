@@ -3,12 +3,17 @@ import { SettingsTabs } from '@/components/shell/settings-tabs';
 import { ModelUsageTable } from '@/features/settings/usage/model-usage-table';
 import { ProviderUsagePanel } from '@/features/settings/usage/provider-usage-panel';
 import { UsageBarChart, UsageLineChart } from '@/features/settings/usage/usage-charts';
+import { UsageRangeTabs } from '@/features/settings/usage/usage-range-tabs';
 import {
   BAR_CHART_LIMIT,
+  USAGE_RANGE_LABELS,
+  bucketKeys,
+  bucketLabel,
   buildDailySeries,
   estimateTotal,
+  parseUsageRange,
+  rangeBucket,
   rankByTokens,
-  recentDates,
   topModels,
 } from '@/lib/llm/model-usage';
 import { readModelUsage } from '@/lib/llm/model-usage-repository';
@@ -19,8 +24,18 @@ import { formatCompactNumber, formatUsdAmount } from '@/lib/utils/format';
 
 export const dynamic = 'force-dynamic';
 
-/** Window the page reports on; one number, one meaning, stated in the header. */
-const WINDOW_DAYS = 30;
+type SearchParams = Promise<{ range?: string | string[] | undefined }>;
+
+/**
+ * What each range covers, in the words the header uses. Kept next to the tabs so
+ * the description and the filter cannot drift apart.
+ */
+const RANGE_COPY: Readonly<Record<string, string>> = {
+  all: '全部已记录调用',
+  today: '今日 00:00 起（按小时分桶）',
+  week: '本周一 00:00 起',
+  month: '本月 1 日起',
+};
 
 const EMPTY_USAGE: ProviderUsageSummary = {
   providerId: 0,
@@ -43,11 +58,14 @@ function errorMessage(result: Result<unknown>): string | null {
  * answers "which model is eating the budget" — a question the window counters
  * cannot answer, because they aggregate every model into one provider.
  */
-export default async function UsageSettingsPage() {
+export default async function UsageSettingsPage({ searchParams }: { searchParams: SearchParams }) {
+  const range = parseUsageRange((await searchParams).range);
+  const bucket = rangeBucket(range);
+
   const [providersResult, providerUsageResult, modelUsageResult] = await Promise.all([
     listProviders(),
     getProviderUsage(),
-    readModelUsage(WINDOW_DAYS),
+    readModelUsage(range),
   ]);
 
   const errors = [
@@ -68,8 +86,10 @@ export default async function UsageSettingsPage() {
   const estimate = estimateTotal(models);
 
   const series = topModels(models);
-  const dates = recentDates(WINDOW_DAYS);
+  const dates =
+    report === null ? [] : bucketKeys(range, new Date(), report.oldest ?? undefined);
   const dailyRows = report === null ? [] : buildDailySeries(report.daily, series, dates);
+  const axisLabels = new Map(dates.map((key) => [key, bucketLabel(range, key)]));
   const hasOther = models.length > series.length;
   const chartSeries = hasOther ? [...series, '其他模型'] : series;
   const barRows = models.slice(0, BAR_CHART_LIMIT).map((row) => ({
@@ -82,9 +102,10 @@ export default async function UsageSettingsPage() {
     <div className="mx-auto max-w-[1200px] p-6">
       <PageHeader
         title="用量"
-        description={`按模型统计最近 ${WINDOW_DAYS} 天的调用与 token；数据来自本机 api_calls 明细`}
+        description={`按模型统计调用与 token（${RANGE_COPY[range] ?? range}）；数据来自本机 api_calls 明细`}
       />
       <SettingsTabs />
+      <UsageRangeTabs current={range} />
 
       {errors.length > 0 ? (
         <div
@@ -139,8 +160,8 @@ export default async function UsageSettingsPage() {
 
       {total === 0 ? (
         <p className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-xs text-muted">
-          最近 {WINDOW_DAYS} 天没有模型调用记录。发起一次对话或研究后，这里会出现
-          折线图、柱状图和逐模型明细。
+          {USAGE_RANGE_LABELS[range]}没有模型调用记录。换一个区间，或发起一次对话 / 研究后，
+          这里会出现折线图、柱状图和逐模型明细。
         </p>
       ) : (
         <div className="flex flex-col gap-4">
@@ -153,11 +174,13 @@ export default async function UsageSettingsPage() {
                 每日 token 用量
               </h2>
               <p className="mt-0.5 text-[11px] text-muted">
-                最近 {WINDOW_DAYS} 天，按 token 取前 {series.length} 个模型
-                {hasOther ? '，其余归入「其他模型」' : ''}。没有调用的日期画 0，不做插值。
+                {RANGE_COPY[range] ?? range}
+                {bucket === 'hour' ? '，每小时一个点' : '，每天一个点'}；
+                按 token 取前 {series.length} 个模型
+                {hasOther ? '，其余归入「其他模型」' : ''}。没有调用的时段画 0，不做插值。
               </p>
             </div>
-            <UsageLineChart rows={dailyRows} series={chartSeries} />
+            <UsageLineChart rows={dailyRows} series={chartSeries} labels={axisLabels} />
           </section>
 
           <section
@@ -169,8 +192,8 @@ export default async function UsageSettingsPage() {
                 各模型 token 用量
               </h2>
               <p className="mt-0.5 text-[11px] text-muted">
-                输入与输出分段堆叠，取 token 最多的 {barRows.length} 个模型
-                {models.length > barRows.length ? '；其余见下表' : ''}。
+                输入与输出分段堆叠，取{USAGE_RANGE_LABELS[range]} token 最多的{' '}
+                {barRows.length} 个模型{models.length > barRows.length ? '；其余见下表' : ''}。
               </p>
             </div>
             <UsageBarChart rows={barRows} />

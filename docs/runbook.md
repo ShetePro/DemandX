@@ -46,17 +46,26 @@ Ctrl-C 一起停；日志按前缀混排，调试单个进程时仍建议分开�
 
 每次成功的模型调用（对话、S1–S6、灵感雷达、测试连接）都会写入 `api_calls` 明细，并累加 `provider_usage` 的 5 小时 / 本周 / 本月窗口。写用量失败只记日志，不影响已经成功的模型调用。
 
-`/settings/usage`（`/settings/llm` 右侧的「用量」tab）只读这两张表，按模型（provider + model 一起区分，价格不同不合并）统计最近 30 天：
+`/settings/usage`（`/settings/llm` 右侧的「用量」tab）只读这两张表，按模型（provider + model 一起区分，价格不同不合并）统计调用与 token。页面顶部四个区间 tab 决定窗口，默认「本月」：
+
+| Tab | 窗口 | 折线图分桶 |
+| --- | --- | --- |
+| 全部 | 无下界，读整张 `api_calls`（x 轴从最早一条记录开始） | 每天 |
+| 今日 | 本地时间今天 00:00 起 | **每小时**（一天只有一个日点时折线没有意义） |
+| 本周 | 本地时间本周一 00:00 起 | 每天 |
+| 本月 | 本地时间本月 1 日起 | 每天 |
+
+区间写在 URL 上（`?range=all\|today\|week\|month`），直接分享或刷新都能复现同一批数字；无法识别的值回退到「本月」而不是报错。窗口按**本地时区**切分，与坐标轴标签一致。本月只画到今天：把剩余日期画成 0 会看成用量塌陷。
 
 | 区块 | 内容 | 数据来源 |
 | --- | --- | --- |
-| 汇总卡片 | 调用次数、输入 / 输出 token、覆盖模型数、估算成本 | `api_calls` + `provider_models` |
-| 每日 token 折线图 | 每天各模型 token（前 4 个模型，其余归入「其他模型」）；没有调用的日期画 0，不插值 | `api_calls` |
+| 汇总卡片 | 调用次数、输入 / 输出 token、覆盖模型数、估算成本（全部跟随所选区间） | `api_calls` + `provider_models` |
+| token 折线图 | 每个分桶各模型 token（前 4 个模型，其余归入「其他模型」）；没有调用的时段画 0，不插值。今日按小时，其余按天 | `api_calls` |
 | 各模型 token 柱状图 | 输入 / 输出分段堆叠，取 token 最多的 10 个模型 | `api_calls` |
 | 逐模型明细表 | 次数、入 / 出 token、总 token、占比、单价（入 / 出）、估算成本、最近调用；provider 已删除的行标为「（provider 已删除）」 | `api_calls` + `provider_models` |
-| Provider 配额窗口 | 5 小时 / 本周 / 本月请求数与本月 token、本月估算支出、月度额度进度条 | `api_calls`（本月）+ `provider_usage`（5 小时 / 本周）+ `providers` |
+| Provider 配额窗口 | 5 小时 / 本周 / 本月请求数与本月 token、本月估算支出、月度额度进度条。**不随区间 tab 变化**：它是配额窗口，不是统计窗口 | `api_calls`（本月）+ `provider_usage`（5 小时 / 本周）+ `providers` |
 
-窗口固定 30 天，页面上写明；空窗口显示「最近 30 天没有模型调用记录」而不是空表。`/settings/llm` 不再显示用量面板，只负责配置。
+空区间显示「<区间>没有模型调用记录」而不是空表。`/settings/llm` 不再显示用量面板，只负责配置。
 
 **成本估算**：`provider_models.input_usd_per_mtok` / `output_usd_per_mtok` 保存 provider 公布的价格（USD / **百万** token），来自 models.dev 的 `cost.input/output` 与 OpenCode `/inference/v1/models` 的 `cost.text.input/output.price`（两者都是每百万 token 的美元价）。「拉取模型」时写入，`/settings/llm` 的模型卡片悬停可见单价。
 

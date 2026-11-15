@@ -79,7 +79,7 @@ suite('readModelUsage', () => {
     await seedCall({ providerId, model: 'glm-5.3-flash', prompt: 50, completion: 10, at: NOW });
     await seedCall({ providerId, model: 'grok-4.7', prompt: 300, completion: 90, at: NOW });
 
-    const result = await repo.readModelUsage(30, NOW);
+    const result = await repo.readModelUsage('all', NOW);
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -100,7 +100,7 @@ suite('readModelUsage', () => {
     await seedCall({ providerId: first, model: 'shared-model', prompt: 10, completion: 1, at: NOW });
     await seedCall({ providerId: second, model: 'shared-model', prompt: 20, completion: 2, at: NOW });
 
-    const result = await repo.readModelUsage(30, NOW);
+    const result = await repo.readModelUsage('all', NOW);
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -109,24 +109,54 @@ suite('readModelUsage', () => {
     expect(shared.map((row) => row.providerName).sort()).toEqual(['Provider A', 'Provider B']);
   });
 
-  it('ignores calls older than the window', async () => {
+  it('is bounded by the selected range, not by a fixed day count', async () => {
     const providerId = await seedProvider('OpenCode Go');
-    const old = new Date(NOW.getTime() - 31 * 24 * 60 * 60 * 1000);
-    await seedCall({ providerId, model: 'old-model', prompt: 999, completion: 999, at: old });
+    const older = new Date(NOW.getTime() - 40 * 24 * 60 * 60 * 1000);
+    await seedCall({ providerId, model: 'older-model', prompt: 999, completion: 999, at: older });
     await seedCall({ providerId, model: 'new-model', prompt: 1, completion: 1, at: NOW });
 
-    const result = await repo.readModelUsage(30, NOW);
+    const month = await repo.readModelUsage('month', NOW);
+
+    expect(month.ok).toBe(true);
+    if (!month.ok) return;
+    expect(month.value.models.map((row) => row.model)).toEqual(['new-model']);
+
+    // 全部 has no lower bound, so the older call comes back.
+    const all = await repo.readModelUsage('all', NOW);
+
+    expect(all.ok).toBe(true);
+    if (!all.ok) return;
+    expect(all.value.models.map((row) => row.model).sort()).toEqual([
+      'new-model',
+      'older-model',
+    ]);
+    expect(all.value.oldest).toBe('2026-10-06');
+  });
+
+  it('buckets 今日 by hour so a single day still has an axis', async () => {
+    const providerId = await seedProvider('OpenCode Go');
+    await seedCall({ providerId, model: 'glm-5.3-flash', prompt: 7, completion: 3, at: NOW });
+
+    const result = await repo.readModelUsage('today', NOW);
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.value.models.map((row) => row.model)).toEqual(['new-model']);
-    expect(result.value.daily).toHaveLength(1);
+    // The bucket is the *local* hour: 12:00Z is 20:00 in the host zone this
+    // suite runs in (Asia/Shanghai), and the page labels local hours.
+    expect(result.value.daily).toEqual([
+      {
+        date: expect.stringMatching(/^2026-11-15 \d{2}:00$/),
+        model: 'glm-5.3-flash',
+        promptTokens: 7,
+        completionTokens: 3,
+      },
+    ]);
   });
 
   it('labels a row whose provider was deleted instead of dropping it', async () => {
     await seedCall({ providerId: null, model: 'orphan-model', prompt: 5, completion: 5, at: NOW });
 
-    const result = await repo.readModelUsage(30, NOW);
+    const result = await repo.readModelUsage('all', NOW);
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -142,12 +172,12 @@ suite('readModelUsage', () => {
     const providerId = await seedProvider('OpenCode Go');
     await seedCall({ providerId, model: 'glm-5.3-flash', prompt: 7, completion: 3, at: NOW });
 
-    const result = await repo.readModelUsage(30, NOW);
+    const result = await repo.readModelUsage('all', NOW);
 
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.daily).toEqual([
-      { date: expect.any(String), model: 'glm-5.3-flash', promptTokens: 7, completionTokens: 3 },
+      { date: '2026-11-15', model: 'glm-5.3-flash', promptTokens: 7, completionTokens: 3 },
     ]);
   });
 });

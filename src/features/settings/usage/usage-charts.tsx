@@ -132,6 +132,11 @@ export interface UsageLineChartProps {
   rows: readonly DailySeriesRow[];
   /** Column name per line; the first four are the palette slots. */
   series: readonly string[];
+  /**
+   * Axis label per bucket key. The key is the full local day (or hour) so two
+   * ranges never collide; the label is the short form to draw (`11-05`, `09:00`).
+   */
+  labels?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -140,7 +145,7 @@ export interface UsageLineChartProps {
  * calls, which would flatten a few huge requests into the same height as many
  * small ones.
  */
-export function UsageLineChart({ rows, series }: UsageLineChartProps) {
+export function UsageLineChart({ rows, series, labels }: UsageLineChartProps) {
   const colors = useChartColors();
   if (colors === null) return <div aria-hidden className="h-[260px]" />;
 
@@ -152,7 +157,15 @@ export function UsageLineChart({ rows, series }: UsageLineChartProps) {
     >
       <LineChart width={760} height={260} data={rows as DailySeriesRow[]} margin={{ right: 12 }}>
         <CartesianGrid stroke={colors.grid} strokeDasharray="3 3" vertical={false} />
-        <XAxis dataKey="date" tick={AXIS_TICK(colors)} tickLine={false} axisLine={false} />
+        <XAxis
+          dataKey="date"
+          tick={AXIS_TICK(colors)}
+          tickLine={false}
+          axisLine={false}
+          // 24 hourly points cannot all be labelled; recharts drops ticks that
+          // would overlap, which is why `interval` stays at its default here.
+          {...(labels === undefined ? {} : { tickFormatter: (key: string) => labels.get(key) ?? key })}
+        />
         <YAxis
           tick={AXIS_TICK(colors)}
           tickLine={false}
