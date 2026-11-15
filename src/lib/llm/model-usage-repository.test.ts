@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+// Dynamic imports are required here: the db client reads DATABASE_URL when the
+// module is first evaluated, and the suite must install the test URL first.
 import type * as ClientModule from '@/lib/db/client';
 import type * as RepositoryModule from './model-usage-repository';
 
