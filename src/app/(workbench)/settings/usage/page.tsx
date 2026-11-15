@@ -1,0 +1,201 @@
+import { PageHeader } from '@/components/common/page-header';
+import { SettingsTabs } from '@/components/shell/settings-tabs';
+import { ModelUsageTable } from '@/features/settings/usage/model-usage-table';
+import { ProviderUsagePanel } from '@/features/settings/usage/provider-usage-panel';
+import { UsageBarChart, UsageLineChart } from '@/features/settings/usage/usage-charts';
+import {
+  BAR_CHART_LIMIT,
+  buildDailySeries,
+  rankByTokens,
+  recentDates,
+  topModels,
+} from '@/lib/llm/model-usage';
+import { readModelUsage } from '@/lib/llm/model-usage-repository';
+import { getProviderUsage } from '@/lib/llm/usage-repository';
+import { listProviders } from '@/lib/llm/repository';
+import type { ProviderUsageSummary, Result } from '@/lib/llm/types';
+import { formatCompactNumber } from '@/lib/utils/format';
+
+export const dynamic = 'force-dynamic';
+
+/** Window the page reports on; one number, one meaning, stated in the header. */
+const WINDOW_DAYS = 30;
+
+const EMPTY_USAGE: ProviderUsageSummary = {
+  providerId: 0,
+  fiveHourRequests: 0,
+  weeklyRequests: 0,
+  monthlyRequests: 0,
+  monthlyPromptTokens: 0,
+  monthlyCompletionTokens: 0,
+  monthlySpendUsd: 0,
+};
+
+function errorMessage(result: Result<unknown>): string | null {
+  return result.ok ? null : result.message;
+}
+
+/**
+ * Token accounting per model. The ledger (`api_calls`) is the only source: the
+ * rolling provider windows answer "how close is the quota", while this page
+ * answers "which model is eating the budget" — a question the window counters
+ * cannot answer, because they aggregate every model into one provider.
+ */
+export default async function UsageSettingsPage() {
+  const [providersResult, providerUsageResult, modelUsageResult] = await Promise.all([
+    listProviders(),
+    getProviderUsage(),
+    readModelUsage(WINDOW_DAYS),
+  ]);
+
+  const errors = [
+    errorMessage(providersResult),
+    errorMessage(providerUsageResult),
+    errorMessage(modelUsageResult),
+  ].filter((message): message is string => message !== null);
+
+  const providers = providersResult.ok ? providersResult.value : [];
+  const providerUsage = providerUsageResult.ok ? providerUsageResult.value : [];
+  const report = modelUsageResult.ok ? modelUsageResult.value : null;
+
+  const models = report === null ? [] : rankByTokens(report.models);
+  const calls = models.reduce((sum, row) => sum + row.calls, 0);
+  const promptTokens = models.reduce((sum, row) => sum + row.promptTokens, 0);
+  const completionTokens = models.reduce((sum, row) => sum + row.completionTokens, 0);
+  const total = promptTokens + completionTokens;
+
+  const series = topModels(models);
+  const dates = recentDates(WINDOW_DAYS);
+  const dailyRows = report === null ? [] : buildDailySeries(report.daily, series, dates);
+  const hasOther = models.length > series.length;
+  const chartSeries = hasOther ? [...series, '其他模型'] : series;
+  const barRows = models.slice(0, BAR_CHART_LIMIT).map((row) => ({
+    model: row.model,
+    promptTokens: row.promptTokens,
+    completionTokens: row.completionTokens,
+  }));
+
+  return (
+    <div className="mx-auto max-w-[1200px] p-6">
+      <PageHeader
+        title="用量"
+        description={`按模型统计最近 ${WINDOW_DAYS} 天的调用与 token；数据来自本机 api_calls 明细`}
+      />
+      <SettingsTabs />
+
+      {errors.length > 0 ? (
+        <div
+          role="alert"
+          className="mb-4 flex flex-col gap-1 rounded-xl border border-danger/40 bg-danger-soft px-4 py-3 text-sm text-danger"
+        >
+          {errors.map((message) => (
+            <p key={message}>{message}</p>
+          ))}
+        </div>
+      ) : null}
+
+      <dl className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-xl border border-border bg-surface px-4 py-3 shadow-sm">
+          <dt className="text-[11px] text-faint">调用次数</dt>
+          <dd className="mt-1 text-lg font-semibold tabular-nums text-fg">{calls}</dd>
+        </div>
+        <div className="rounded-xl border border-border bg-surface px-4 py-3 shadow-sm">
+          <dt className="text-[11px] text-faint">输入 token</dt>
+          <dd className="mt-1 text-lg font-semibold tabular-nums text-fg">
+            {formatCompactNumber(promptTokens)}
+          </dd>
+        </div>
+        <div className="rounded-xl border border-border bg-surface px-4 py-3 shadow-sm">
+          <dt className="text-[11px] text-faint">输出 token</dt>
+          <dd className="mt-1 text-lg font-semibold tabular-nums text-fg">
+            {formatCompactNumber(completionTokens)}
+          </dd>
+        </div>
+        <div className="rounded-xl border border-border bg-surface px-4 py-3 shadow-sm">
+          <dt className="text-[11px] text-faint">覆盖模型</dt>
+          <dd className="mt-1 text-lg font-semibold tabular-nums text-fg">{models.length}</dd>
+        </div>
+      </dl>
+
+      {total === 0 ? (
+        <p className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-xs text-muted">
+          最近 {WINDOW_DAYS} 天没有模型调用记录。发起一次对话或研究后，这里会出现
+          折线图、柱状图和逐模型明细。
+        </p>
+      ) : (
+        <div className="flex flex-col gap-4">
+          <section
+            aria-labelledby="usage-trend-heading"
+            className="rounded-xl border border-border bg-surface p-4 shadow-sm"
+          >
+            <div>
+              <h2 id="usage-trend-heading" className="text-sm font-semibold text-fg">
+                每日 token 用量
+              </h2>
+              <p className="mt-0.5 text-[11px] text-muted">
+                最近 {WINDOW_DAYS} 天，按 token 取前 {series.length} 个模型
+                {hasOther ? '，其余归入「其他模型」' : ''}。没有调用的日期画 0，不做插值。
+              </p>
+            </div>
+            <UsageLineChart rows={dailyRows} series={chartSeries} />
+          </section>
+
+          <section
+            aria-labelledby="usage-by-model-heading"
+            className="rounded-xl border border-border bg-surface p-4 shadow-sm"
+          >
+            <div>
+              <h2 id="usage-by-model-heading" className="text-sm font-semibold text-fg">
+                各模型 token 用量
+              </h2>
+              <p className="mt-0.5 text-[11px] text-muted">
+                输入与输出分段堆叠，取 token 最多的 {barRows.length} 个模型
+                {models.length > barRows.length ? '；其余见下表' : ''}。
+              </p>
+            </div>
+            <UsageBarChart rows={barRows} />
+          </section>
+
+          <section aria-labelledby="usage-table-heading" className="flex flex-col gap-3">
+            <div>
+              <h2 id="usage-table-heading" className="text-sm font-semibold text-fg">
+                逐模型明细
+              </h2>
+              <p className="mt-0.5 text-[11px] text-muted">
+                同一模型 id 由不同 provider 提供时分开统计：价格不同，合并会隐藏这件事。
+              </p>
+            </div>
+            <ModelUsageTable rows={models} />
+          </section>
+        </div>
+      )}
+
+      {providers.length > 0 ? (
+        <section aria-labelledby="provider-window-heading" className="mt-6 flex flex-col gap-3">
+          <div>
+            <h2 id="provider-window-heading" className="text-sm font-semibold text-fg">
+              Provider 配额窗口
+            </h2>
+            <p className="mt-0.5 text-[11px] text-muted">
+              滚动窗口计数，由配额守卫读取；只有声明了月度额度的 provider 才画进度条。
+            </p>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {providers.map((provider) => (
+              <ProviderUsagePanel
+                key={provider.id}
+                provider={provider}
+                usage={
+                  providerUsage.find((entry) => entry.providerId === provider.id) ?? {
+                    ...EMPTY_USAGE,
+                    providerId: provider.id,
+                  }
+                }
+              />
+            ))}
+          </div>
+        </section>
+      ) : null}
+    </div>
+  );
+}

@@ -40,11 +40,23 @@ Ctrl-C 一起停；日志按前缀混排，调试单个进程时仍建议分开�
 
 - `/` 工作台（最近 4 个 run）
 - `/runs` 全部研究（最近 50 个，含监控 / 报告 / 证据库 / 验证计划入口）
-- `/settings/llm`、`/settings/crawl`
+- `/settings/llm`（provider 与链）、`/settings/usage`（用量）、`/settings/crawl`
 
 ## 3. 配置 provider（二选一或都配）
 
-每次成功的模型调用（对话、S1–S6、灵感雷达、测试连接）都会写入 `api_calls` 明细，并累加 `provider_usage` 的 5 小时 / 本周 / 本月窗口；`/settings/llm` 的「用量」面板显示请求数与本月 token（入/出）。写用量失败只记日志，不影响已经成功的模型调用。
+每次成功的模型调用（对话、S1–S6、灵感雷达、测试连接）都会写入 `api_calls` 明细，并累加 `provider_usage` 的 5 小时 / 本周 / 本月窗口。写用量失败只记日志，不影响已经成功的模型调用。
+
+`/settings/usage`（`/settings/llm` 右侧的「用量」tab）只读这两张表，按模型（provider + model 一起区分，价格不同不合并）统计最近 30 天：
+
+| 区块 | 内容 | 数据来源 |
+| --- | --- | --- |
+| 汇总卡片 | 调用次数、输入 / 输出 token、覆盖模型数 | `api_calls` |
+| 每日 token 折线图 | 每天各模型 token（前 4 个模型，其余归入「其他模型」）；没有调用的日期画 0，不插值 | `api_calls` |
+| 各模型 token 柱状图 | 输入 / 输出分段堆叠，取 token 最多的 10 个模型 | `api_calls` |
+| 逐模型明细表 | 次数、入 / 出 token、总 token、占比、最近调用；provider 已删除的行标为「（provider 已删除）」 | `api_calls` |
+| Provider 配额窗口 | 5 小时 / 本周 / 本月请求数与本月 token、月度额度进度条 | `provider_usage` + `providers` |
+
+窗口固定 30 天，页面上写明；空窗口显示「最近 30 天没有模型调用记录」而不是空表。`/settings/llm` 不再显示用量面板，只负责配置。
 
 配置写在数据库里，不依赖环境变量；`/settings/llm` 页面完成 provider → 拉取模型 →
 `bulk` / `quality` 两条链 → 测试连接。

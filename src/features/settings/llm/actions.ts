@@ -25,10 +25,8 @@ import {
   providerNameSchema,
   type ProviderModelRow,
   type ProviderRow,
-  type ProviderUsageSummary,
   type Result,
 } from '@/lib/llm/types';
-import { getProviderUsage } from '@/lib/llm/usage-repository';
 
 import {
   PAYG_ISSUE_CODE,
@@ -236,10 +234,6 @@ export async function getChainsForPage(): Promise<Result<ChainsForPage>> {
 
 export async function getModelsForPage(): Promise<Result<ProviderModelRow[]>> {
   return listAllModels();
-}
-
-export async function getUsageAction(): Promise<Result<ProviderUsageSummary[]>> {
-  return getProviderUsage();
 }
 
 export async function refreshModelsAction(id: unknown): Promise<Result<ProviderModelRow[]>> {
