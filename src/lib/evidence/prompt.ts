@@ -1,14 +1,15 @@
 import type { Prompt } from '@/lib/llm/port';
 
+import { selectExcerpt } from './excerpt';
 import { MAX_ITEMS_PER_PAGE } from './schema';
-
-/** Anything past this is beyond what one extraction call reads or needs. */
-export const MAX_EXTRACTION_TEXT = 12_000;
 
 export interface ExtractionPromptInput {
   url: string;
   platform: string;
-  /** Readability text of the page; truncated to `MAX_EXTRACTION_TEXT`. */
+  /**
+   * Readability text of the page. Sent through `selectExcerpt`, which keeps the
+   * blocks that can carry evidence inside one prompt budget.
+   */
   text: string;
 }
 
@@ -18,7 +19,7 @@ export interface ExtractionPromptInput {
  * runner) lets the eval harness reuse the exact same wording.
  */
 export function buildExtractionPrompt({ url, platform, text }: ExtractionPromptInput): Prompt {
-  const body = text.slice(0, MAX_EXTRACTION_TEXT);
+  const body = selectExcerpt(text);
 
   const system = [
     '你是需求证据抽取器。唯一的任务是从网页正文中摘录用户自己的原话，并说明这句话能证明什么。',

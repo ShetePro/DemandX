@@ -199,6 +199,7 @@ export function createLlmPort(deps: LlmPortDeps): LlmPort {
     jsonSchema: Record<string, unknown> | undefined,
     timeoutMs: number | undefined,
     signal: AbortSignal | undefined,
+    maxOutputTokens: number | undefined,
   ): Promise<Attempt> {
     const apiKey = await deps.resolveApiKey(item.providerId);
     // A broken secret store is local: retrying it on a timer buys nothing.
@@ -217,6 +218,7 @@ export function createLlmPort(deps: LlmPortDeps): LlmPort {
           jsonSchema,
           ...(timeoutMs === undefined ? {} : { timeoutMs }),
           ...(signal === undefined ? {} : { signal }),
+          ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
         });
       } catch {
         // An adapter bug must not take the rest of the chain down with it.
@@ -279,7 +281,15 @@ export function createLlmPort(deps: LlmPortDeps): LlmPort {
             continue;
           }
 
-          const result = await attempt(item, prompt, false, undefined, options.timeoutMs, options.signal);
+          const result = await attempt(
+            item,
+            prompt,
+            false,
+            undefined,
+            options.timeoutMs,
+            options.signal,
+            options.maxOutputTokens,
+          );
           if (result.ok) {
             deps.recordUsage?.(item, result.usage);
             return ok({ text: result.text, used: item, usage: result.usage });
@@ -339,7 +349,15 @@ export function createLlmPort(deps: LlmPortDeps): LlmPort {
           // A malformed answer is usually a formatting slip, so the same item gets
           // exactly one retry before the chain moves on.
           for (let attemptNo = 1; attemptNo <= 2; attemptNo += 1) {
-            const result = await attempt(item, prompt, true, jsonSchema, options.timeoutMs, options.signal);
+            const result = await attempt(
+              item,
+              prompt,
+              true,
+              jsonSchema,
+              options.timeoutMs,
+              options.signal,
+              options.maxOutputTokens,
+            );
             if (!result.ok) {
               failures.push({
             item,

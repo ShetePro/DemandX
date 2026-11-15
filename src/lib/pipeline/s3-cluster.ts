@@ -151,6 +151,9 @@ export async function clusterS3(
     // A slow quality model must not fail the run; the fast chain still clusters.
     fallbackProfile: 'bulk',
     timeoutMs: 90_000,
+    // MAX_CLUSTERS × (name + positioning + ids) fits well inside this; the cap
+    // stops a model that restates the whole evidence list before answering.
+    maxOutputTokens: 2500,
   });
   if (!asked.ok) {
     // Every model failure is terminal here: the only call of the stage failed,

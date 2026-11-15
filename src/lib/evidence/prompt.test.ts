@@ -1,19 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildExtractionPrompt, MAX_EXTRACTION_TEXT } from './prompt';
+import { EXCERPT_BUDGET } from './excerpt';
+import { buildExtractionPrompt } from './prompt';
 
 const URL = 'https://www.v2ex.com/t/123456';
 
 describe('buildExtractionPrompt', () => {
-  it('truncates the body to 12000 characters', () => {
-    const text = `${'正'.repeat(MAX_EXTRACTION_TEXT)}TAIL_MARKER`;
+  it('budgets a long body instead of sending the whole page', () => {
+    const chrome = Array.from({ length: 600 }, (_, i) => `导航区域 ${i} · 版权说明`);
+    const signal = '我每天手动同步三个平台的库存，太麻烦了。';
+    const text = `${chrome.join('\n')}\n${signal}\n${chrome.join('\n')}`;
 
     const { user } = buildExtractionPrompt({ url: URL, platform: 'v2ex', text });
 
-    expect(MAX_EXTRACTION_TEXT).toBe(12_000);
-    expect(user).toContain('正'.repeat(MAX_EXTRACTION_TEXT));
-    expect(user).not.toContain('TAIL_MARKER');
-    expect(user.length).toBeLessThan(MAX_EXTRACTION_TEXT + 200);
+    expect(user).toContain(signal);
+    // The excerpt plus the wrapper line ("平台/地址/正文/引号") stays in budget.
+    expect(user.length).toBeLessThan(EXCERPT_BUDGET + 200);
   });
 
   it('keeps short bodies intact', () => {

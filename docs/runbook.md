@@ -175,7 +175,7 @@ S3 的硬门槛是**每个聚类至少 3 个独立来源**；达不到的方向�
 `/settings/crawl` → 「平台会话」→「去登录」会启动 `pnpm crawl:login <platform> <平台首页>`，打开一个持久化的 Chromium 窗口并直接跳转到该平台（小红书 / 抖音 / 知乎）；完成登录后关闭窗口即可，页面会轮询 `~/.demandx/browser/<platform>` 的 mtime 判断会话是否更新。
 
 - 登录与抓取都尽量使用本机已安装的 Chrome（`channel: 'chrome'`，缺失时回退 Playwright Chromium）、`zh-CN` locale 与 `Asia/Shanghai` 时区，并移除 `navigator.webdriver` 等自动化标记；`CRAWL_BROWSER_CHANNEL=bundled` 可强制使用内置 Chromium。
-- 小红书 / 抖音 / 知乎 / X 的抓取**强制 headed**（即使 `CRAWL_HEADLESS` 为 true），读取前做几秒随机滚动与鼠标移动，再通过 Playwright/CDP 读取渲染后的 DOM；帖子/文章节点会追加到快照文本供 S2 抽取。验证码和登录墙仍然只记录为 `needs_human`，不会自动破解。
+- 小红书 / 抖音 / 知乎 / X 的抓取**强制 headed**（即使 `CRAWL_HEADLESS` 为 true），读取前做几秒随机滚动与鼠标移动，再通过 Playwright/CDP 读取渲染后的 DOM；帖子/文章节点会追加到快照文本供 S2 提取证据。验证码和登录墙仍然只记录为 `needs_human`，不会自动破解。
 - X / Twitter 的反爬与账号风控更严，抓取前请确认遵守其 ToS；需要登录的页面先用「去登录」完成人工登录。
 - 卡片上的「近期使用 / 较久未用」只表示 profile 目录的 mtime；真实登录状态点「检测登录」：会用无头浏览器打开该 profile，只检查登录 cookie 的**名称**（小红书 `web_session`、抖音 `sessionid/sessionid_ss/sid_tt`、知乎 `z_c0`、X `auth_token`），不会读取 cookie 值。显示「未检测到登录 cookie」就说明目录虽被使用过，但当前没有有效会话。
 - 如果浏览器窗口没弹出或页面打不开，卡片右侧有「窗口打不开？手动打开」链接；

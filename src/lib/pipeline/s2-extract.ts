@@ -154,7 +154,9 @@ export async function extractS2(
         platform: source.platform,
         text: snapshot,
       }),
-      { profile: 'bulk' },
+      // The schema caps the answer at three items; anything past that is text
+      // the caller discards but still pays for.
+      { profile: 'bulk', maxOutputTokens: 3000 },
     );
 
     if (!extracted.ok) {

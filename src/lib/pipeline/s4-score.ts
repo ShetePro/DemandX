@@ -238,7 +238,13 @@ export async function scoreS4(ctx: RunContext, deps: ScoreDeps): Promise<StageOu
       const asked = await deps.llm.structured(
         ordinalsSchema,
         buildScoringPrompt(opportunity, accepted),
-        { profile: 'quality', fallbackProfile: 'bulk', timeoutMs: 90_000 },
+        {
+          profile: 'quality',
+          fallbackProfile: 'bulk',
+          timeoutMs: 90_000,
+          // Three ordinals and their ids; the prompt forbids prose.
+          maxOutputTokens: 800,
+        },
       );
       if (!asked.ok) {
         return {

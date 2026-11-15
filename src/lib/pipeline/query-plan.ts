@@ -93,7 +93,12 @@ export async function planSearchQueries(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const prompt = buildQueryPlanPrompt(idea, hint);
     const asked = await llm
-      .structured(queryPlanSchema, prompt, { profile: 'bulk', timeoutMs: QUERY_PLAN_TIMEOUT_MS })
+      .structured(queryPlanSchema, prompt, {
+        profile: 'bulk',
+        timeoutMs: QUERY_PLAN_TIMEOUT_MS,
+        // At most 6 groups × 3 queries of ≤80 characters.
+        maxOutputTokens: 2000,
+      })
       .catch(() => null);
 
     if (asked !== null && asked.ok) {

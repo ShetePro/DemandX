@@ -87,3 +87,42 @@ export function toChatMessages(records: readonly StoredMessageRecord[]): ChatMes
 
   return messages;
 }
+
+/**
+ * How many past messages a request carries. Beyond this the older turns are
+ * dropped from the *model* request only: the transcript keeps rendering them.
+ * Ten turns (five exchanges) is enough to keep a follow-up ("收窄方向再跑")
+ * intelligible without re-buying the whole conversation every time.
+ */
+export const MAX_REQUEST_MESSAGES = 10;
+
+/**
+ * What the model sees on a new turn.
+ *
+ * Two reductions that change no displayed content:
+ * - reasoning parts are dropped. They were 74% of the stored assistant history
+ *   (39.5k of 53.6k characters) and the model never needs its own past chain of
+ *   thought to answer the next question; sending it back is pure input cost.
+ * - the oldest turns fall away past `MAX_REQUEST_MESSAGES`. The first user
+ *   message (the pitch) is kept so the model still knows what the thread is
+ *   about, and no tool result is left without the call it answers: the cut
+ *   lands on a user-message boundary.
+ */
+export function toRequestMessages(messages: readonly ChatMessage[]): ChatMessage[] {
+  const stripped = messages.map((message) => ({
+    ...message,
+    parts: message.parts.filter((part) => part.type !== 'reasoning'),
+  }));
+
+  if (stripped.length <= MAX_REQUEST_MESSAGES) return stripped;
+
+  const tail = stripped.slice(-MAX_REQUEST_MESSAGES);
+  const first = stripped[0];
+  if (first === undefined || first.role !== 'user') return tail;
+
+  // Cut only on a user turn: a tail that starts with an assistant message whose
+  // tool call was dropped would send an orphaned tool result to the provider.
+  const firstUserInTail = tail.find((message) => message.role === 'user');
+  const start = firstUserInTail === undefined ? tail : tail.slice(tail.indexOf(firstUserInTail));
+  return [first, ...start];
+}

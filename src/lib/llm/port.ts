@@ -22,6 +22,12 @@ export type CallOptions = {
   signal?: AbortSignal;
   /** Stop after this many chain items (per-angle calls use one model only). */
   maxItems?: number;
+  /**
+   * Hard ceiling on generated tokens. Set where the JSON schema already bounds
+   * the answer: an unbounded model that rambles past its contract is billed for
+   * text the caller throws away.
+   */
+  maxOutputTokens?: number;
 };
 
 /** Token counts as reported by the provider; 0 when it reports nothing. */

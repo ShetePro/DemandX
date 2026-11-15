@@ -1,6 +1,7 @@
 import { convertToModelMessages, stepCountIs, streamText } from 'ai';
 import { z } from 'zod';
 
+import { toRequestMessages } from '@/lib/chat/history';
 import { getChatModel } from '@/lib/chat/model';
 import { CHAT_SYSTEM_PROMPT } from '@/lib/chat/system-prompt';
 import { createChatTools } from '@/lib/chat/tools';
@@ -80,7 +81,7 @@ export async function POST(request: Request): Promise<Response> {
   const used = model.value.used;
 
   const tools = createChatTools({ threadId: parsed.data.threadId });
-  const messages = parsed.data.messages as ChatMessage[];
+  const messages = toRequestMessages(parsed.data.messages as ChatMessage[]);
   const [runContext, evidenceContext] = await Promise.all([
     describeThreadRun(parsed.data.threadId),
     describeThreadEvidence(parsed.data.threadId),
@@ -95,6 +96,9 @@ export async function POST(request: Request): Promise<Response> {
       // One retrieval step plus one correction step is enough; a longer loop
       // costs tokens without improving the answer.
       stopWhen: stepCountIs(3),
+      // The persona asks for ≤6 paragraphs; 1.5k leaves room for a table or a
+      // list without letting a runaway answer bill another few thousand tokens.
+      maxOutputTokens: 3000,
       // A stuck provider must surface as an error instead of an endless spinner.
       abortSignal: AbortSignal.timeout(60_000),
       // Chat bypasses LlmPort, so it records its own tokens; without this the
