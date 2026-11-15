@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ProviderModelRow, ProviderRow, ProviderUsageSummary } from '@/lib/llm/types';
+import type { ProviderModelRow, ProviderRow } from '@/lib/llm/types';
 
 import { ProviderDetail } from './provider-detail';
 
@@ -47,6 +47,7 @@ const MODEL: ProviderModelRow = {
   modelId: 'qwen3:8b',
   displayName: null,
   availableExternally: true,
+  free: null,
   source: 'ollama',
 };
 
@@ -55,20 +56,11 @@ const OTHER_MODEL: ProviderModelRow = {
   modelId: 'glm-5.3',
   displayName: null,
   availableExternally: true,
+  free: null,
   source: 'ollama',
 };
 
 const MODELS = [MODEL, OTHER_MODEL];
-
-const USAGE: ProviderUsageSummary = {
-  providerId: PROVIDER.id,
-  fiveHourRequests: 0,
-  weeklyRequests: 0,
-  monthlyRequests: 0,
-  monthlyPromptTokens: 0,
-  monthlyCompletionTokens: 0,
-  monthlySpendUsd: 0,
-};
 
 const INITIAL_CHAINS = {
   bulk: [{ providerId: PROVIDER.id, modelId: MODEL.modelId }],
@@ -80,7 +72,6 @@ function renderDetail() {
     <ProviderDetail
       provider={PROVIDER}
       models={MODELS}
-      usage={USAGE}
       initialChains={INITIAL_CHAINS}
       providers={[PROVIDER]}
       allModels={MODELS}
