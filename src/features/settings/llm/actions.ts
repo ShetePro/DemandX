@@ -166,7 +166,11 @@ export async function createFromCatalogAction(input: unknown): Promise<Result<Ca
 
   const result = await createProviderWithModels(
     providerInput,
-    entry.models.map((model) => ({ modelId: model.id, displayName: model.name })),
+    entry.models.map((model) => ({
+      modelId: model.id,
+      displayName: model.name,
+      free: model.free,
+    })),
   );
   if (result.ok) revalidatePath(SETTINGS_PATH);
   return result;

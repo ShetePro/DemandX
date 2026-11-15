@@ -237,8 +237,8 @@ const DEEPSEEK_CATALOG: CatalogProvider = {
   env: 'DEEPSEEK_API_KEY',
   group: 'domestic',
   models: [
-    { id: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash' },
-    { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' },
+    { id: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash', free: null },
+    { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', free: null },
   ],
 };
 
@@ -393,7 +393,7 @@ suite('catalog server actions', () => {
       snapshot([
         {
           ...DEEPSEEK_CATALOG,
-          models: [{ id: 'x'.repeat(201), name: 'Too long' }],
+          models: [{ id: 'x'.repeat(201), name: 'Too long', free: null }],
         },
       ]),
     );

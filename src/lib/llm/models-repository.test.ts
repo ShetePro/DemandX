@@ -144,6 +144,62 @@ suite('refreshModels', () => {
     expect(init).toMatchObject({ headers: expect.any(Object) });
   });
 
+  it('records the published price of each discovered model', async () => {
+    const providerId = await seedProvider('OpenCode Go', 'https://opencode.ai/inference/go');
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [
+            // Paid: a price the provider published.
+            { id: 'grok-4.7', cost: { text: { input: { price: 2 }, output: { price: 6 } } } },
+            // Free tier: a published zero price.
+            { id: 'beam-free', cost: { text: { input: { price: 0 }, output: { price: 0 } } } },
+            // No price field at all: unknown, not free.
+            { id: 'kb-unknown' },
+            // No price, but the vendor's own naming says free.
+            { id: 'poolside/laguna-s-2.1-free' },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await repo.refreshModels(providerId);
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(
+        result.value.map((model) => [model.modelId, model.free]),
+      ).toEqual([
+        ['beam-free', true],
+        ['grok-4.7', false],
+        ['kb-unknown', null],
+        ['poolside/laguna-s-2.1-free', true],
+      ]);
+    }
+  });
+
+  it('keeps a known price when a later listing omits it', async () => {
+    const providerId = await seedProvider('OpenCode Go', 'https://opencode.ai/inference/go');
+    await client.sql`
+      insert into provider_models (provider_id, model_id, available_externally, source, free)
+      values (${providerId}, 'beam-free', true, 'openai-compatible', true)
+    `;
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ data: [{ id: 'beam-free' }] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await repo.refreshModels(providerId);
+
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value[0]?.free).toBe(true);
+  });
+
   it('never re-enables a model the operator marked console-only', async () => {
     const providerId = await seedProvider('OpenCode Go', 'https://opencode.ai/inference/go');
     await client.sql`

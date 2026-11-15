@@ -57,6 +57,13 @@
       "when": 1794132741224,
       "tag": "0007_broken_nomad",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1794737184433,
+      "tag": "0008_flippant_rhino",
+      "breakpoints": true
     }
   ]
 }

@@ -50,6 +50,26 @@ describe('ollama adapter', () => {
     expect((init.headers as Record<string, string>).authorization).toBeUndefined();
   });
 
+  it('maps an output budget onto num_predict', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ message: { content: 'ok' }, prompt_eval_count: 1, eval_count: 1 })),
+    );
+
+    await complete({
+      baseUrl: 'http://127.0.0.1:11434',
+      apiKey: null,
+      modelId: 'qwen-test',
+      prompt: { system: 'sys', user: 'usr' },
+      structured: false,
+      maxOutputTokens: 900,
+    });
+
+    const body = JSON.parse(String((fetchMock.mock.calls[0]?.[1] as RequestInit).body)) as {
+      options: Record<string, unknown>;
+    };
+    expect(body.options.num_predict).toBe(900);
+  });
+
   it('sends format + stream:false for a structured call', async () => {
     fetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ message: { content: '{"score":2}' } })),

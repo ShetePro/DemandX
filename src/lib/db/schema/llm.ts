@@ -58,6 +58,13 @@ export const providerModels = pgTable(
     supportsJson: boolean('supports_json').default(true),
     source: text('source'),
     availableExternally: boolean('available_externally').default(true),
+    /**
+     * Three states on purpose: `true` when the provider published a zero price
+     * (or named the model `*free`), `false` when it published a non-zero price,
+     * and `null` when the listing carried no price at all. A missing price is
+     * unknown, never "free".
+     */
+    free: boolean('free'),
   },
   (t) => [primaryKey({ columns: [t.providerId, t.modelId] })],
 );

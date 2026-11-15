@@ -80,6 +80,19 @@ describe('openai-compatible adapter', () => {
     expect(body).not.toHaveProperty('temperature');
   });
 
+  it('sends max_tokens only when the caller sets an output budget', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] })),
+    );
+
+    await complete({ ...REQUEST, maxOutputTokens: 1200 });
+
+    const body = JSON.parse(
+      String((fetchMock.mock.calls[0]?.[1] as RequestInit).body),
+    ) as Record<string, unknown>;
+    expect(body.max_tokens).toBe(1200);
+  });
+
   it('merges provider headers under the protocol auth header', async () => {
     fetchMock.mockResolvedValueOnce(
       new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] })),

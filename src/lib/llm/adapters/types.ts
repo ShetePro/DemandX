@@ -28,6 +28,8 @@ export type AdapterRequest = {
   timeoutMs?: number | undefined;
   /** Caller cancellation (a scan budget); aborts the in-flight request. */
   signal?: AbortSignal | undefined;
+  /** Hard ceiling on generated tokens; unset means the provider default. */
+  maxOutputTokens?: number | undefined;
 };
 
 export type AdapterFailureReason =

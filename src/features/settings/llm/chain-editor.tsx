@@ -42,7 +42,11 @@ export type ChainEditorProps = {
   onChainsChange?: (chains: Record<Profile, ChainDraft[]>) => void;
 };
 
-type AvailableModel = ChainDraft & { label: string };
+/**
+ * `free` is `true` only when the provider published a zero price. A native
+ * `<option>` cannot carry a styled badge, so the marker is appended to the text.
+ */
+type AvailableModel = ChainDraft & { label: string; free: boolean };
 
 const PROFILE_COPY: Record<Profile, { hint: string }> = {
   bulk: { hint: '批量抽取 · 约 120 次/run' },
@@ -224,7 +228,7 @@ function ChainColumn({
           </option>
           {remaining.map((model) => (
             <option key={keyOf(model)} value={keyOf(model)}>
-              {model.label}
+              {model.free ? `${model.label}（免费）` : model.label}
             </option>
           ))}
         </select>
@@ -279,6 +283,7 @@ export function ChainEditor({
         providerId: model.providerId,
         modelId: model.modelId,
         label: `${providerNames.get(model.providerId) ?? `#${model.providerId}`} / ${model.modelId}`,
+        free: model.free === true,
       }));
   }, [models, providerNames, providers]);
 

@@ -14,6 +14,8 @@ export async function complete(request: AdapterRequest): Promise<AdapterResult> 
     ],
   };
 
+  if (request.maxOutputTokens !== undefined) body.max_tokens = request.maxOutputTokens;
+
   if (request.jsonSchema) {
     body.response_format = {
       type: 'json_schema',

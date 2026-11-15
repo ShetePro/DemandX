@@ -46,6 +46,7 @@ const MODELS: ProviderModelRow[] = [
     modelId: 'qwen3:8b',
     displayName: null,
     availableExternally: true,
+    free: null,
     source: 'manual',
   },
   {
@@ -53,7 +54,24 @@ const MODELS: ProviderModelRow[] = [
     modelId: 'console-only',
     displayName: null,
     availableExternally: false,
+    free: null,
     source: 'manual',
+  },
+  {
+    providerId: PROVIDER.id,
+    modelId: 'deepseek-v4.1-flash-free',
+    displayName: null,
+    availableExternally: true,
+    free: true,
+    source: 'openai-compatible',
+  },
+  {
+    providerId: PROVIDER.id,
+    modelId: 'kb-unknown-price',
+    displayName: null,
+    availableExternally: true,
+    free: null,
+    source: 'openai-compatible',
   },
 ];
 
@@ -97,6 +115,7 @@ describe('ModelChips', () => {
         modelId: 'qwen3:8b',
         displayName: null,
         availableExternally: false,
+        free: null,
         source: 'manual',
       },
     });
@@ -114,6 +133,19 @@ describe('ModelChips', () => {
       availableExternally: false,
     });
     await waitFor(() => expect(mocks.refresh).toHaveBeenCalled());
+  });
+
+  it('marks a free model on the right and leaves an unknown price unmarked', () => {
+    render(<Harness />);
+
+    const free = screen.getByRole('button', { name: /deepseek-v4\.1-flash-free/ });
+    expect(free).toHaveTextContent('免费');
+    expect(free.lastElementChild).toHaveTextContent('免费');
+
+    // `free: null` means the listing published no price; that is not "free".
+    expect(screen.getByRole('button', { name: 'kb-unknown-price' })).not.toHaveTextContent(
+      '免费',
+    );
   });
 
   it('selects a model and deselects it when clicked again', async () => {

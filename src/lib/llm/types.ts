@@ -37,6 +37,8 @@ export type ProviderModelRow = {
   displayName: string | null;
   availableExternally: boolean;
   source: string | null;
+  /** `true` free tier, `false` paid, `null` the listing published no price. */
+  free: boolean | null;
 };
 
 /**

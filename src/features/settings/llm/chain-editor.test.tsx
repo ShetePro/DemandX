@@ -44,6 +44,7 @@ const MODELS: ProviderModelRow[] = [
     modelId: 'qwen3:8b',
     displayName: null,
     availableExternally: true,
+    free: null,
     source: 'ollama',
   },
   {
@@ -51,6 +52,7 @@ const MODELS: ProviderModelRow[] = [
     modelId: 'qwen3:14b',
     displayName: null,
     availableExternally: true,
+    free: null,
     source: 'ollama',
   },
   {
@@ -58,6 +60,15 @@ const MODELS: ProviderModelRow[] = [
     modelId: 'glm-5.3',
     displayName: null,
     availableExternally: true,
+    free: null,
+    source: 'ollama',
+  },
+  {
+    providerId: 1,
+    modelId: 'beam-free',
+    displayName: null,
+    availableExternally: true,
+    free: true,
     source: 'ollama',
   },
 ];
@@ -66,6 +77,7 @@ const LABEL = {
   small: '本地 Ollama / qwen3:8b',
   medium: '本地 Ollama / qwen3:14b',
   large: '本地 Ollama / glm-5.3',
+  free: '本地 Ollama / beam-free',
 };
 
 const INITIAL = {
@@ -135,6 +147,17 @@ describe('ChainEditor', () => {
 
     expect(screen.getByRole('button', { name: '保存链' })).toBeDisabled();
     expect(screen.getByText('两条链都需要至少一个模型，才能保存。')).toBeInTheDocument();
+  });
+
+  it('marks a free model in the available list', () => {
+    render(<ChainEditor initialChains={INITIAL} providers={PROVIDERS} models={MODELS} />);
+
+    const choice = screen.getByLabelText('从可用模型添加到 quality 链');
+    expect(
+      within(choice).getByRole('option', { name: `${LABEL.free}（免费）` }),
+    ).toBeInTheDocument();
+    // A model whose price the listing never published carries no marker.
+    expect(within(choice).getByRole('option', { name: LABEL.large })).toBeInTheDocument();
   });
 
   it('adds a model from the available list', async () => {

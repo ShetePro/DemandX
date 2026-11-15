@@ -124,7 +124,9 @@ export function ModelChips({
           <p className="mt-0.5 text-[11px] text-faint">
             点击模型选中，再到下方链路里加入 bulk / quality
           </p>
-          <p className="mt-0.5 text-[11px] text-faint">虚线 = 仅官方客户端可用，不能加入链路</p>
+          <p className="mt-0.5 text-[11px] text-faint">
+            虚线 = 仅官方客户端可用，不能加入链路；免费 = provider 公布的零价格
+          </p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="ghost" size="sm" onClick={refresh} disabled={refreshing}>
@@ -196,6 +198,9 @@ export function ModelChips({
             const key = `${provider.id}:${model.modelId}`;
             const selected = selectedModelId === model.modelId;
             const label = model.displayName ?? model.modelId;
+            // Only `true` earns the badge: `null` means the listing published no
+            // price, which is not evidence that the model is free.
+            const free = model.free === true;
             return (
               <li key={model.modelId}>
                 <button
@@ -238,6 +243,14 @@ export function ModelChips({
                   ) : (
                     <span className="text-[10px] text-faint">仅官方客户端</span>
                   )}
+                  {free ? (
+                    <span
+                      title="provider 公布的零价格"
+                      className="rounded-full border border-success/40 bg-success-soft px-1 text-[9px] leading-3 font-semibold text-success"
+                    >
+                      免费
+                    </span>
+                  ) : null}
                 </button>
               </li>
             );

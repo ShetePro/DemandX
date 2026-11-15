@@ -36,8 +36,8 @@ const DEEPSEEK: CatalogProvider = {
   env: 'DEEPSEEK_API_KEY',
   group: 'domestic',
   models: [
-    { id: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash' },
-    { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' },
+    { id: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash', free: null },
+    { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro', free: null },
   ],
 };
 
@@ -48,7 +48,7 @@ const OPENAI: CatalogProvider = {
   baseUrl: 'https://api.openai.com/v1',
   env: 'OPENAI_API_KEY',
   group: 'overseas',
-  models: [{ id: 'gpt-5.2', name: 'GPT-5.2' }],
+  models: [{ id: 'gpt-5.2', name: 'GPT-5.2', free: null }],
 };
 
 const OLLAMA: CatalogProvider = {

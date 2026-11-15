@@ -49,8 +49,12 @@ describe('mapCatalog', () => {
     expect(deepseek.env).toBe('DEEPSEEK_API_KEY');
     expect(deepseek.group).toBe('domestic');
     expect(deepseek.models).toEqual([
-      { id: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash' },
-      { id: 'deepseek-v4-flash-vision-exp', name: 'DeepSeek V4 Flash Vision Exp' },
+      { id: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash', free: null },
+      {
+        id: 'deepseek-v4-flash-vision-exp',
+        name: 'DeepSeek V4 Flash Vision Exp',
+        free: null,
+      },
     ]);
   });
 

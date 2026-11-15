@@ -1,4 +1,5 @@
 import { asArray, asRecord, asString } from './adapters/http';
+import { freeStatusOf } from './model-pricing';
 import type { ProviderKind } from './types';
 
 /**
@@ -70,7 +71,12 @@ export const CATALOG_GROUPS: ReadonlyArray<{ value: CatalogGroupFilter; label: s
   { value: 'local', label: '本地' },
 ];
 
-export type CatalogModel = { id: string; name: string };
+export type CatalogModel = {
+  id: string;
+  name: string;
+  /** `true` when the directory publishes a zero price; `null` when it lists none. */
+  free: boolean | null;
+};
 
 export type CatalogProvider = {
   id: string;
@@ -343,7 +349,9 @@ function modelsOf(entry: Record<string, unknown>): CatalogModel[] {
     const model = asRecord(value);
     const id = asString(model?.id) ?? key;
     if (id.trim() === '') return [];
-    return [{ id, name: asString(model?.name)?.trim() || id }];
+    return [
+      { id, name: asString(model?.name)?.trim() || id, free: freeStatusOf(id, model?.cost) },
+    ];
   });
 }
 

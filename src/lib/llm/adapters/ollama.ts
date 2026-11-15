@@ -21,7 +21,10 @@ export async function complete(request: AdapterRequest): Promise<AdapterResult> 
       { role: 'user', content: request.prompt.user },
     ],
     stream: false,
-    options: { temperature: 0 },
+    options: {
+      temperature: 0,
+      ...(request.maxOutputTokens === undefined ? {} : { num_predict: request.maxOutputTokens }),
+    },
   };
 
   // Ollama takes the JSON Schema itself in `format`, not a wrapper object.

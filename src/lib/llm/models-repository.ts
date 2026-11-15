@@ -5,6 +5,7 @@ import { db } from '@/lib/db/client';
 import { providerModels, providers } from '@/lib/db/schema';
 
 import { asArray, asRecord, asString, trimBase } from './adapters/http';
+import { freeFromName, freeStatusOf } from './model-pricing';
 import { isOpencodeFreeModel } from './provider-headers';
 import { resolveApiKey } from './repository';
 import type { AppErrorCode, ProviderKind, ProviderModelRow, Result } from './types';
@@ -25,7 +26,13 @@ export const addModelInputSchema = z.object({
 
 export type AddModelInput = z.input<typeof addModelInputSchema>;
 
-type RemoteModel = { modelId: string; displayName: string | null; availableExternally: boolean };
+type RemoteModel = {
+  modelId: string;
+  displayName: string | null;
+  availableExternally: boolean;
+  /** `null` when the listing published no price at all. */
+  free: boolean | null;
+};
 
 function fail<T>(code: AppErrorCode, message: string): Result<T> {
   return { ok: false, code, message };
@@ -75,7 +82,17 @@ function parseOllamaModels(body: unknown): RemoteModel[] {
     const record = asRecord(entry);
     const modelId = asString(record?.model) ?? asString(record?.name);
     if (modelId === undefined || modelId.trim() === '') return [];
-    return [{ modelId, displayName: asString(record?.name) ?? null, availableExternally: true }];
+    // A local daemon runs on this machine, so every model it serves is free to
+    // call. The tags payload carries no price; this is the one provider where
+    // "no price" and "no cost" are the same fact.
+    return [
+      {
+        modelId,
+        displayName: asString(record?.name) ?? null,
+        availableExternally: true,
+        free: true,
+      },
+    ];
   });
 }
 
@@ -89,9 +106,20 @@ function parseOpenAiModels(
   isExternallyCallable: (modelId: string) => boolean = () => true,
 ): RemoteModel[] {
   return asArray(asRecord(body)?.data).flatMap((entry) => {
-    const modelId = asString(asRecord(entry)?.id);
+    const record = asRecord(entry);
+    const modelId = asString(record?.id);
     if (modelId === undefined || modelId.trim() === '') return [];
-    return [{ modelId, displayName: null, availableExternally: isExternallyCallable(modelId) }];
+    return [
+      {
+        modelId,
+        // Some gateways publish `name`; OpenAI's own envelope does not.
+        displayName: asString(record?.name)?.trim() || null,
+        availableExternally: isExternallyCallable(modelId),
+        // A published price wins; the vendor's own `*free` naming is the
+        // fallback when the listing carries no `cost` at all.
+        free: freeStatusOf(modelId, record?.cost),
+      },
+    ];
   });
 }
 
@@ -155,6 +183,10 @@ function toModelRow(row: typeof providerModels.$inferSelect): ProviderModelRow {
     displayName: row.displayName,
     availableExternally: row.availableExternally === true,
     source: row.source,
+    // Rows cached before prices were recorded have no value to read, but the
+    // vendor's own `*free` naming is evidence in itself; the badged state is
+    // resolved here so every reader (chips, chain picker) agrees.
+    free: row.free ?? freeFromName(row.modelId),
   };
 }
 
@@ -221,6 +253,7 @@ export async function refreshModels(providerId: number): Promise<Result<Provider
     displayName: model.displayName,
     availableExternally: model.availableExternally,
     source: provider.kind,
+    free: model.free,
   }));
 
   try {
@@ -252,6 +285,10 @@ export async function refreshModels(providerId: number): Promise<Result<Provider
             // `/models` but not callable from here) but never grants it back to
             // a model the operator marked console-only by hand.
             availableExternally: sql`${providerModels.availableExternally} AND excluded.available_externally`,
+            // A price is a fact about the listing, so the newest one wins; when
+            // the provider stopped publishing prices, keep what was last known
+            // rather than silently dropping a real free tier.
+            free: sql`coalesce(excluded.free, ${providerModels.free})`,
             source: sql`excluded.source`,
           },
         });
@@ -301,12 +338,18 @@ export async function addModel(
         displayName: displayName ?? null,
         source: 'manual',
         availableExternally,
+        // No price is published for a hand-typed model id; the vendor's own
+        // `*free` naming is the only evidence available here.
+        free: freeFromName(modelId),
       })
       .onConflictDoUpdate({
         target: [providerModels.providerId, providerModels.modelId],
         set: {
           displayName: sql`coalesce(excluded.display_name, ${providerModels.displayName})`,
           availableExternally,
+          // A manual add must not erase a price the provider published: an
+          // operator correcting availability is not asserting anything about cost.
+          free: sql`coalesce(${providerModels.free}, excluded.free)`,
           source: 'manual',
         },
       })

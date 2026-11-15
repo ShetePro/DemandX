@@ -19,7 +19,7 @@ export async function complete(request: AdapterRequest): Promise<AdapterResult> 
 
   const body = {
     model: request.modelId,
-    max_tokens: MAX_TOKENS,
+    max_tokens: request.maxOutputTokens ?? MAX_TOKENS,
     temperature: 0,
     system: systemPromptFor(request),
     messages: [{ role: 'user', content: request.prompt.user }],

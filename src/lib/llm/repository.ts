@@ -5,6 +5,7 @@ import { loadSecretBox, SecretError, type SecretBox } from '@/lib/crypto/secret'
 import { db } from '@/lib/db/client';
 import { llmChains, providerModels, providers } from '@/lib/db/schema';
 
+import { freeFromName } from './model-pricing';
 import { isOpencodeFreeModel } from './provider-headers';
 import {
   createProviderInputSchema,
@@ -167,6 +168,8 @@ const seedModelsSchema = z.array(
   z.object({
     modelId: z.string().trim().min(1, 'modelId 不能为空').max(200, 'modelId 过长'),
     displayName: z.string().trim().min(1).max(200, '显示名过长').nullable().optional(),
+    /** From the directory; `null`/absent means it published no price. */
+    free: z.boolean().nullable().optional(),
   }),
 );
 
@@ -216,6 +219,7 @@ export async function createProviderWithModels(
             displayName: model.displayName ?? null,
             source: options.source ?? 'catalog',
             availableExternally: !isOpencodeFreeModel(parsed.value.baseUrl, model.modelId),
+            free: model.free ?? freeFromName(model.modelId),
           })),
         );
       }
