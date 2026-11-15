@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
   listProvidersAction: vi.fn(),
   getChainsForPage: vi.fn(),
   getModelsForPage: vi.fn(),
-  getUsageAction: vi.fn(),
 }));
 
 vi.mock('next/navigation', () => ({ redirect: mocks.redirect }));
@@ -21,7 +20,6 @@ vi.mock('@/features/settings/llm/actions', () => ({
   listProvidersAction: mocks.listProvidersAction,
   getChainsForPage: mocks.getChainsForPage,
   getModelsForPage: mocks.getModelsForPage,
-  getUsageAction: mocks.getUsageAction,
 }));
 
 // The page under test is the redirect/notice logic; the panels have their own
@@ -31,7 +29,6 @@ vi.mock('@/features/settings/llm/provider-list', () => ({ ProviderList: () => nu
 vi.mock('@/features/settings/llm/provider-dialog', () => ({ ProviderDialog: () => null }));
 vi.mock('@/features/settings/llm/provider-delete', () => ({ ProviderDelete: () => null }));
 vi.mock('@/features/settings/llm/provider-form', () => ({ ProviderForm: () => null }));
-vi.mock('@/features/settings/llm/usage-panel', () => ({ UsagePanel: () => null }));
 vi.mock('@/features/settings/llm/test-button', () => ({ TestButton: () => null }));
 vi.mock('@/features/settings/llm/model-chips', () => ({ ModelChips: () => null }));
 vi.mock('@/features/settings/llm/chain-editor', () => ({ ChainEditor: () => null }));
@@ -55,7 +52,6 @@ beforeEach(() => {
     value: { bulk: [], quality: [] },
   });
   mocks.getModelsForPage.mockResolvedValue({ ok: true, value: [] });
-  mocks.getUsageAction.mockResolvedValue({ ok: true, value: [] });
 });
 
 describe('LlmSettingsPage', () => {

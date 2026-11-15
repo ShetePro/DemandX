@@ -13,23 +13,12 @@ import { ProviderList } from '@/features/settings/llm/provider-list';
 import {
   getChainsForPage,
   getModelsForPage,
-  getUsageAction,
   listProvidersAction,
 } from '@/features/settings/llm/actions';
 import type { Profile } from '@/lib/llm/port';
-import type { ProviderUsageSummary, Result } from '@/lib/llm/types';
+import type { Result } from '@/lib/llm/types';
 
 export const dynamic = 'force-dynamic';
-
-const EMPTY_USAGE: ProviderUsageSummary = {
-  providerId: 0,
-  fiveHourRequests: 0,
-  weeklyRequests: 0,
-  monthlyRequests: 0,
-  monthlyPromptTokens: 0,
-  monthlyCompletionTokens: 0,
-  monthlySpendUsd: 0,
-};
 
 type SearchParams = Promise<{ provider?: string | string[] | undefined }>;
 
@@ -42,11 +31,10 @@ function errorMessage(result: Result<unknown>): string | null {
 }
 
 export default async function LlmSettingsPage({ searchParams }: { searchParams: SearchParams }) {
-  const [providersResult, chainsResult, modelsResult, usageResult] = await Promise.all([
+  const [providersResult, chainsResult, modelsResult] = await Promise.all([
     listProvidersAction(),
     getChainsForPage(),
     getModelsForPage(),
-    getUsageAction(),
   ]);
 
   // A failed read renders its message; it must never look like "no data yet".
@@ -54,12 +42,10 @@ export default async function LlmSettingsPage({ searchParams }: { searchParams: 
     errorMessage(providersResult),
     errorMessage(chainsResult),
     errorMessage(modelsResult),
-    errorMessage(usageResult),
   ].filter((message): message is string => message !== null);
 
   const providers = providersResult.ok ? providersResult.value : [];
   const models = modelsResult.ok ? modelsResult.value : [];
-  const usage = usageResult.ok ? usageResult.value : [];
 
   const requestedParam = firstParam((await searchParams).provider);
   const requestedId = requestedParam === undefined ? NaN : Number(requestedParam);
@@ -89,14 +75,6 @@ export default async function LlmSettingsPage({ searchParams }: { searchParams: 
   const selectedModels = selectedProvider
     ? models.filter((model) => model.providerId === selectedProvider.id)
     : [];
-  const selectedUsage =
-    selectedProvider === null
-      ? EMPTY_USAGE
-      : (usage.find((entry) => entry.providerId === selectedProvider.id) ?? {
-          ...EMPTY_USAGE,
-          providerId: selectedProvider.id,
-        });
-
   return (
     <div className="mx-auto max-w-[1200px] p-6">
       <PageHeader
@@ -178,7 +156,6 @@ export default async function LlmSettingsPage({ searchParams }: { searchParams: 
                 key={selectedProvider.id}
                 provider={selectedProvider}
                 models={selectedModels}
-                usage={selectedUsage}
                 initialChains={initialChains}
                 providers={providers}
                 allModels={models}

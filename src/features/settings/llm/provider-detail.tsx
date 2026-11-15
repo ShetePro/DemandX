@@ -3,18 +3,16 @@
 import { useMemo, useState } from 'react';
 
 import type { Profile } from '@/lib/llm/port';
-import type { ProviderModelRow, ProviderRow, ProviderUsageSummary } from '@/lib/llm/types';
+import type { ProviderModelRow, ProviderRow } from '@/lib/llm/types';
 
 import { ChainEditor, type ChainDraft, type PendingModel } from './chain-editor';
 import { ModelChips, type ChainMembership } from './model-chips';
 import { TestButton } from './test-button';
-import { UsagePanel } from './usage-panel';
 
 export type ProviderDetailProps = {
   provider: ProviderRow;
   /** Models of this provider, shown as selectable chips. */
   models: ProviderModelRow[];
-  usage: ProviderUsageSummary;
   initialChains: Record<Profile, ChainDraft[]>;
   /** Every provider, for the chain editor's model labels and availability. */
   providers: ProviderRow[];
@@ -37,7 +35,6 @@ function membershipOf(chains: Record<Profile, ChainDraft[]>): ChainMembership {
 export function ProviderDetail({
   provider,
   models,
-  usage,
   initialChains,
   providers,
   allModels,
@@ -81,10 +78,8 @@ export function ProviderDetail({
         onSelect={toggleSelect}
       />
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <UsagePanel provider={provider} usage={usage} />
-        <TestButton providerId={provider.id} providerName={provider.name} />
-      </div>
+      {/* Usage lives on /settings/usage; this page stays about configuration. */}
+      <TestButton providerId={provider.id} providerName={provider.name} />
 
       <ChainEditor
         initialChains={initialChains}
