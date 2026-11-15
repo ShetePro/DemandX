@@ -3,8 +3,8 @@
 ## Project Overview
 
 DemandX is a **local-first AI 商业机会研究 Agent**. A user describes a product idea or a
-complaint in chat; a worker then runs a six-stage pipeline — S1 采集 → S2 抽取 → S3 聚类 →
-S4 评分 → S5 报告 → S6 自检 — and stores the raw evidence, the rubric scores, and a report
+complaint in chat; a worker then runs a six-stage pipeline — S1 收集资料 → S2 提取证据 → S3 归纳需求 →
+S4 评级打分 → S5 撰写报告 → S6 校验自检 — and stores the raw evidence, the rubric scores, and a report
 whose every claim must cite a stored evidence row.
 
 Stack: Next.js 16 App Router (Server Components by default), React 19, TypeScript 5.6,
@@ -202,6 +202,15 @@ Operational conventions:
    acceptance numbers. `docs/runbook.md`, this file and `README.md` are the entry points.
 6. **Never write secrets** (API keys, `.env` contents) into code, tests, logs or docs.
 7. **Commit style**: terse, scoped (`feat(runs): …`, `docs: runbook and final navigation fixes`).
+8. **Log every skill you use, and summarise them at the end.** The skill is registered
+   at `.agents/skills/shetePro-skills-use`, a symlink to
+   `agents/shetePro-skills-use` — keep that symlink, otherwise omp never discovers it
+   and this rule has no effect. It already appears in the skill catalog; read it with
+   `skill://shetePro-skills-use` before using any other skill. Record each skill as
+   soon as you read it (`bash agents/shetePro-skills-use/scripts/skills-usage.sh record
+   <skill> "<purpose>"`) and end your final answer with a `## Skills 使用` section
+   containing the table from `... skills-usage.sh summary`. The reporting skill counts
+   itself.
 
 <!-- BEGIN:nextjs-agent-rules -->
 
