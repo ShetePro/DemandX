@@ -35,8 +35,12 @@ export function fallbackAngleFor(query: string): string {
   return FALLBACK_ANGLE;
 }
 
-/** The planner must not hang the interactive scan; fallback is cheap. */
+/**
+ * The planner must not hang the interactive scan; fallback is cheap. This is
+ * the ceiling for one attempt, and the scan budget can still grant less.
+ */
 export const PLAN_TIMEOUT_MS = 30_000;
+
 
 /**
  * Forced exploration seeds. The planner is told to look through two random
@@ -72,6 +76,11 @@ export interface PlanPorts {
   now?: () => Date;
   /** Operator-chosen angles; when present the planner may not invent others. */
   directions?: readonly string[];
+  /**
+   * Remaining allowance for this attempt, from the scan's shared deadline.
+   * Absent means "no shared budget": the planner falls back to its own ceiling.
+   */
+  budgetMs?: number;
 }
 
 export interface PlanPrompt {
@@ -212,9 +221,15 @@ export async function planScan(ports: PlanPorts): Promise<DiscoveryPlan> {
   let hint: string | undefined;
 
   // One wall-clock budget for the whole plan: a chain of four 30s timeouts
-  // otherwise spends two minutes before the templates even start.
+  // otherwise spends two minutes before the templates even start. When the scan
+  // passed its own remaining allowance, that is the smaller of the two.
+  const attemptMs = Math.min(PLAN_TIMEOUT_MS, ports.budgetMs ?? PLAN_TIMEOUT_MS);
+  if (attemptMs <= 0) {
+    scanLog('plan fallback: no time left in the scan budget');
+    return fallbackPlan(random, directions);
+  }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), PLAN_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), attemptMs);
   try {
   // Two attempts: a small model often puts six angles in one domain on the
   // first try; the corrective prompt names the problem instead of falling
@@ -236,7 +251,7 @@ export async function planScan(ports: PlanPorts): Promise<DiscoveryPlan> {
     const asked = await ports.llm
       .text({ system: prompt.system, user: prompt.user }, {
         profile: 'bulk',
-        timeoutMs: PLAN_TIMEOUT_MS,
+        timeoutMs: attemptMs,
         signal: controller.signal,
       })
       .catch(() => null);

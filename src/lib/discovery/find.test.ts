@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { LlmPort } from '@/lib/llm/port';
 import type { SearchHit, SearchPort } from '@/lib/search/port';
 
+import { createScanBudget, type ScanBudget } from './budget';
 import { DISCOVERY_LLM_TIMEOUT_MS, findOpportunities, MAX_SOURCES } from './find';
 import { fingerprintToText, opportunityFingerprint } from './novelty';
 
@@ -199,6 +200,94 @@ describe('findOpportunities', () => {
     if (!result.ok) {
       expect(result.code).toBe('LLM_UNAVAILABLE');
       expect(result.message).toContain('没有可用模型');
+    }
+  });
+
+  it('finishes inside the scan budget even when every model call hangs', async () => {
+    // The regression this guards: plan + search + two angles + a corrective
+    // retry each had their own ceiling, so a stuck provider could hold the
+    // dialog for twenty minutes. The budget must bound the wall clock instead.
+    const started = Date.now();
+    const budget = createScanBudget(250, started);
+    const hanging = {
+      structured: () => new Promise(() => undefined),
+      // The adapter honours the passed signal; this fake does too.
+      text: (_prompt: unknown, options: { signal?: AbortSignal }) =>
+        new Promise((resolve) => {
+          options.signal?.addEventListener('abort', () => resolve(null), { once: true });
+        }),
+    } as unknown as LlmPort;
+
+    const result = await findOpportunities({
+      searchPorts: [port('ddg', [hit(1), hit(2), hit(3), hit(4), hit(5)])],
+      queries: ['库存 同步', '库存 卖家', '库存 超卖'],
+      llm: hanging,
+      plan: {
+        angles: ['库存与订单', '对账与收款'],
+        queries: [{ query: '库存 同步', angle: '库存与订单', language: 'zh' }],
+        rationale: 'test',
+        strategy: 'planned',
+      },
+      budget,
+    });
+
+    expect(result.ok).toBe(false);
+    // Well under a second, i.e. bounded by the 250 ms allowance — not by the
+    // 260 s / 120 s per-call ceilings.
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it('stops asking for model output once the scan budget is gone', async () => {
+    // Search may still run, but no time is left to *start* a model call: the
+    // scan must report that instead of beginning one it cannot finish.
+    const llm = {
+      structured: () => new Promise(() => undefined),
+      text: vi.fn(() => new Promise(() => undefined)),
+    } as unknown as LlmPort;
+    const spent: ScanBudget = {
+      deadlineAt: 1,
+      expired: () => false,
+      slice: () => 0,
+    };
+
+    const result = await findOpportunities({
+      searchPorts: [port('ddg', [hit(1), hit(2), hit(3), hit(4), hit(5)])],
+      queries: ['库存 同步', '库存 卖家', '库存 超卖'],
+      llm,
+      budget: spent,
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe('LLM_UNAVAILABLE');
+    // No request was made at all: starting one it cannot finish only delays
+    // the error the operator eventually sees.
+    expect((llm as unknown as { text: ReturnType<typeof vi.fn> }).text).not.toHaveBeenCalled();
+  });
+
+  it('skips the remaining search ports once the deadline passed', async () => {
+    const slow = port('zhihu', [hit(1)]);
+    const laterPorts = ['xiaohongshu', 'douyin', 'twitter'].map((id) => {
+      const search = vi.fn(async () => []);
+      return { ...port(id, []), search };
+    });
+
+    // The budget expires while the first port runs.
+    let calls = 0;
+    const budget = {
+      deadlineAt: 0,
+      slice: () => 0,
+      expired: () => calls++ > 0,
+    };
+
+    await findOpportunities({
+      searchPorts: [slow, ...laterPorts],
+      queries: ['库存 同步'],
+      llm: { structured: () => new Promise(() => undefined), text: () => new Promise(() => undefined) } as unknown as LlmPort,
+      budget,
+    });
+
+    for (const entry of laterPorts) {
+      expect(entry.search).not.toHaveBeenCalled();
     }
   });
 

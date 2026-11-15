@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { createScanBudget, remainingMs } from '@/lib/discovery/budget';
 import { findOpportunities } from '@/lib/discovery/find';
 import { loadScanMemory, priorFingerprints, recordScan } from '@/lib/discovery/memory';
 import { planScan } from '@/lib/discovery/planner';
@@ -33,7 +34,18 @@ const inputSchema = z
 
 type Phase = 'plan' | 'search' | 'filter' | 'model';
 
-/** One replan is enough: two model attempts still fit the interactive budget. */
+/**
+ * Total wall clock one scan may spend. This is an invariant, not a sum: every
+ * phase takes a slice of what is left, so no combination of a slow planner, a
+ * slow search port and a slow model can stretch the round past it.
+ *
+ * Three minutes covers the observed healthy round (141s: 30s plan, 25s search,
+ * 81s model) with room for one replan, while a stuck provider is reported at
+ * 180s instead of running until the HTTP timeout.
+ */
+const SCAN_BUDGET_MS = 180_000;
+
+/** One replan is enough, and only for a cause a new round can actually fix. */
 const MAX_ATTEMPTS = 2;
 
 /** One scan at a time: two tabs must not fight over the same browser profiles. */
@@ -88,11 +100,12 @@ export async function POST(request: Request): Promise<Response> {
         return;
       }
       scanInFlight = true;
+      const budget = createScanBudget(SCAN_BUDGET_MS);
       // Safety net: the flag must not stay stuck forever if a provider call
       // ignores an abort. The normal path clears it in `finally`.
       const watchdog = setTimeout(() => {
         scanInFlight = false;
-      }, 540_000);
+      }, SCAN_BUDGET_MS + 60_000);
 
       try {
         const runtime = await createDiscoveryRuntime();
@@ -122,6 +135,10 @@ export async function POST(request: Request): Promise<Response> {
         let attemptMemory = baseMemory;
 
         for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+          // A replan is only worth starting while the shared deadline has room
+          // for the search and model phases that must follow it.
+          if (attempt > 0 && remainingMs(budget) < SCAN_BUDGET_MS / 3) break;
+
           send({ type: 'phase', phase: 'plan' satisfies Phase, detail: attempt });
           const plan: DiscoveryPlan = await planScan({
             llm: runtime.llm,
@@ -129,6 +146,7 @@ export async function POST(request: Request): Promise<Response> {
             trends: trendItems,
             trendsAvailable: trends.ok,
             directions: parsed.data.directions ?? [],
+            budgetMs: budget.slice(Date.now(), { share: 0.25 }),
           });
 
           // English queries first: the capped community ports (Reddit, GitHub)
@@ -150,6 +168,7 @@ export async function POST(request: Request): Promise<Response> {
             priorIdeas: attemptMemory.scans
               .flatMap((scan) => scan.opportunities)
               .map((item) => ({ title: item.title, problem: item.problem })),
+            budget,
             onPhase: (phase: 'search' | 'filter' | 'model', detail?: number) =>
               send({ type: 'phase', phase, detail }),
           });

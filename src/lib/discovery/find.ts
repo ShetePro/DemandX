@@ -10,6 +10,7 @@ import {
   isRepeatedIdea,
   opportunityFingerprint,
 } from './novelty';
+import type { ScanBudget } from './budget';
 import { DISCOVERY_HITS_PER_QUERY, pickDiscoveryQueries } from './queries';
 import {
   hasBusinessSignal,
@@ -39,11 +40,19 @@ export const MIN_SOURCES = 2;
 /**
  * Discovery is an interactive scan: a model that has not answered in this long
  * is better reported as unavailable than left spinning behind the dialog.
+ *
+ * These are *ceilings*, not budgets: when the scan passes a shared deadline the
+ * granted slice wins. Without that, a plan + search + two angles + a corrective
+ * retry + a second route attempt each got their own full allowance and the sum
+ * reached twenty minutes.
  */
 export const DISCOVERY_LLM_TIMEOUT_MS = 260_000;
 
 /** One angle's completion; sequential so the provider answers one at a time. */
 const PER_ANGLE_TIMEOUT_MS = 120_000;
+
+/** At least this much time must remain to start another model call. */
+const MIN_MODEL_SLICE_MS = 5_000;
 
 export type DiscoveryPorts = {
   /** Scraped engines and the keyed fallback, already ordered by preference. */
@@ -63,6 +72,14 @@ export type DiscoveryPorts = {
   priorIdeas?: readonly { title: string; problem: string }[] | undefined;
   /** Streaming progress: search → filter → model. */
   onPhase?: (phase: 'search' | 'filter' | 'model', detail?: number) => void;
+  /**
+   * The scan's shared wall-clock allowance. Every model call takes a slice of
+   * what is left instead of its own ceiling, so the phases cannot add up to
+   * many minutes. Absent means "no shared budget" (tests, direct callers).
+   */
+  budget?: ScanBudget | undefined;
+  /** Injectable clock so the budget is testable without waiting. */
+  now?: () => number;
 };
 
 /** The scan's own findings; the route adds memory and novelty metadata. */
@@ -111,6 +128,7 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
   // limiter already serialises calls per host, so this does not burst.
   const portCalls = new Map<string, number>();
   const portSeen = new Map<string, number>();
+  const searchClock = deps.now ?? Date.now;
   const perQuery = await Promise.all(
     queries.map(async (query) => {
       const answered: {
@@ -119,6 +137,14 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
       }[] = [];
 
       for (const port of deps.searchPorts) {
+        // The search phase must respect the scan deadline too. The social ports
+        // drive a headed browser (launch + goto + scroll ≈ 20s each), so a
+        // handful of them can outlast the whole interactive budget while the UI
+        // still shows "检索中".
+        if (deps.budget !== undefined && deps.budget.expired(searchClock())) {
+          scanLog(`search phase stopped at the scan deadline (query="${query}")`);
+          break;
+        }
         // Slow platforms serve a bounded number of queries per scan; queries a
         // port cannot answer do not spend its budget.
         if (port.supportsQuery !== undefined && !port.supportsQuery(query)) continue;
@@ -180,6 +206,19 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
 
   deps.onPhase?.('model', sources.length);
 
+  const clock = deps.now ?? Date.now;
+  const budget = deps.budget;
+
+  /**
+   * How long one model call may take: its own ceiling, capped by the share of
+   * the scan budget that is left. `0` means "do not start" — better to report a
+   * timeout than to begin a call that cannot finish.
+   */
+  function modelSlice(share: number, ceilingMs: number): number {
+    if (budget === undefined) return ceilingMs;
+    return budget.slice(clock(), { share, ceilingMs });
+  }
+
   async function askOnce(
     prompt: { system: string; user: string },
     signal: AbortSignal,
@@ -221,8 +260,10 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
   async function askAngles(
     anglesToAsk: readonly string[],
   ): Promise<{ ideas: Opportunity[]; model: string } | null> {
+    const runMs = modelSlice(0.6, DISCOVERY_LLM_TIMEOUT_MS);
+    if (runMs < MIN_MODEL_SLICE_MS) return null;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), DISCOVERY_LLM_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), runMs);
     const queue = [...anglesToAsk.slice(0, 2)];
     const ideas: Opportunity[] = [];
     const models = new Set<string>();
@@ -232,10 +273,12 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
       for (;;) {
         const angle = queue.shift();
         if (angle === undefined || controller.signal.aborted) return;
+        const perAngle = modelSlice(0.35, PER_ANGLE_TIMEOUT_MS);
+        if (perAngle < MIN_MODEL_SLICE_MS) return;
         const result = await askOnce(
           buildPrompt(sources, [angle], priorIdeas, undefined, angle),
           controller.signal,
-          PER_ANGLE_TIMEOUT_MS,
+          perAngle,
           // One model per angle: chaining to the second model doubles the wait
           // and the provider may be usage-limited anyway.
           1,
@@ -260,14 +303,18 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
   }
 
   async function askModel(prompt: { system: string; user: string }) {
+    // The single-prompt path is also the corrective retry, so it takes the
+    // larger share: it is the caller's only remaining chance this round.
+    const runMs = modelSlice(0.5, DISCOVERY_LLM_TIMEOUT_MS);
+    if (runMs < MIN_MODEL_SLICE_MS) return null;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), DISCOVERY_LLM_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), runMs);
     const timedOut = new Promise<null>((resolve) => {
       controller.signal.addEventListener('abort', () => resolve(null), { once: true });
     });
     try {
       return await Promise.race([
-        askOnce(prompt, controller.signal, DISCOVERY_LLM_TIMEOUT_MS - 5_000),
+        askOnce(prompt, controller.signal, Math.max(MIN_MODEL_SLICE_MS, runMs - 5_000)),
         timedOut,
       ]);
     } finally {

@@ -9,6 +9,7 @@ import {
   FALLBACK_ANGLES,
   fallbackPlan,
   normalizePlan,
+  PLAN_TIMEOUT_MS,
   planScan,
 } from './planner';
 import type { ScanMemory, TrendItem } from './types';
@@ -308,5 +309,47 @@ describe('fallbackPlan', () => {
     expect(new Set(plan.queries.map((item) => item.angle)).size).toBeGreaterThan(1);
     expect(plan.queries.some((item) => item.language === 'zh')).toBe(true);
     expect(plan.queries.some((item) => item.language === 'en')).toBe(true);
+  });
+});
+
+describe('planScan budget', () => {
+  function memory(): ScanMemory {
+    return MEMORY;
+  }
+
+  it('does not call the model when the scan has no time left', async () => {
+    const text = vi.fn(async () => ({ ok: true as const, value: { text: '{}', used: { modelId: 'm' }, usage: { in: 0, out: 0 } } }));
+
+    const plan = await planScan({
+      llm: { text } as unknown as Pick<LlmPort, 'text'>,
+      memory: memory(),
+      trends: [],
+      trendsAvailable: false,
+      budgetMs: 0,
+    });
+
+    // Falling back is instant and still produces a usable plan.
+    expect(text).not.toHaveBeenCalled();
+    expect(plan.strategy).toBe('fallback');
+    expect(plan.queries.length).toBeGreaterThan(0);
+  });
+
+  it('passes the granted slice as the request timeout, not its own ceiling', async () => {
+    const calls: { timeoutMs?: number }[] = [];
+    const text = vi.fn(async (_prompt: unknown, options: { timeoutMs?: number }) => {
+      calls.push(options);
+      return { ok: false as const, code: 'LLM_UNAVAILABLE', message: 'nope' };
+    });
+
+    await planScan({
+      llm: { text } as unknown as Pick<LlmPort, 'text'>,
+      memory: memory(),
+      trends: [],
+      trendsAvailable: false,
+      budgetMs: 4_000,
+    });
+
+    expect(calls[0]?.timeoutMs).toBe(4_000);
+    expect(PLAN_TIMEOUT_MS).toBeGreaterThan(4_000);
   });
 });
