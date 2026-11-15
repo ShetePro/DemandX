@@ -10,6 +10,65 @@ export interface ModelUsageRow {
   completionTokens: number;
   /** `null` only for a row whose timestamp could not be read. */
   lastCallAt: Date | null;
+  /** List price from `provider_models`, USD per million tokens; `null` unknown. */
+  inputUsdPerMtok: number | null;
+  outputUsdPerMtok: number | null;
+}
+
+/** Price pair a cost estimate needs; both sides must be published. */
+export type PricedTokens = Pick<ModelUsageRow, 'promptTokens' | 'completionTokens'> & {
+  inputUsdPerMtok: number | null;
+  outputUsdPerMtok: number | null;
+};
+
+/**
+ * Estimated USD for one model's tokens, from the price the provider publishes
+ * per million tokens. `null` — never `0` — when either direction is unpriced: a
+ * half price cannot price a call, and guessing zero would report a paid model as
+ * free. A published zero stays zero.
+ *
+ * This is an estimate by construction: it applies today's list price to the
+ * whole window, ignores cache tiers and any discount the provider actually
+ * applied, so it can only be shown labelled as such.
+ */
+export function estimatedUsd(row: PricedTokens): number | null {
+  const { inputUsdPerMtok, outputUsdPerMtok } = row;
+  if (inputUsdPerMtok === null || outputUsdPerMtok === null) return null;
+  return (row.promptTokens / 1_000_000) * inputUsdPerMtok +
+    (row.completionTokens / 1_000_000) * outputUsdPerMtok;
+}
+
+export interface UsageEstimate {
+  /** Sum over the models whose price is known. */
+  usd: number;
+  pricedModels: number;
+  unpricedModels: number;
+  /** Tokens whose cost is not in `usd`, so the total can say what it omits. */
+  unpricedTokens: number;
+}
+
+/**
+ * Window total plus its own coverage. The page must be able to say "N 个模型
+ * 没有价格" rather than presenting a partial sum as the bill.
+ */
+export function estimateTotal(rows: readonly ModelUsageRow[]): UsageEstimate {
+  let usd = 0;
+  let pricedModels = 0;
+  let unpricedModels = 0;
+  let unpricedTokens = 0;
+
+  for (const row of rows) {
+    const cost = estimatedUsd(row);
+    if (cost === null) {
+      unpricedModels += 1;
+      unpricedTokens += totalTokens(row);
+      continue;
+    }
+    usd += cost;
+    pricedModels += 1;
+  }
+
+  return { usd, pricedModels, unpricedModels, unpricedTokens };
 }
 
 /** One model on one local day; the line chart's raw input. */

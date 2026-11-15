@@ -83,3 +83,29 @@ export function formatCompactNumber(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '0';
   return value < 1000 ? String(value) : `${(value / 1000).toFixed(1)}k`;
 }
+
+/**
+ * A list price in USD per million tokens. Published prices run from `$0.003`
+ * (a cheap cache-friendly model) to `$75`, so trailing zeros are trimmed
+ * instead of forcing cents, and sub-cent precision is preserved.
+ */
+export function formatUsdPerMtok(value: number): string {
+  if (!Number.isFinite(value) || value < 0) return '未知';
+  if (value === 0) return '$0';
+  if (value >= 10) return `$${value.toFixed(0)}`;
+  if (value >= 1) return `$${value.toFixed(2)}`;
+  // Under a dollar: keep at least cents, up to four decimals, and drop only the
+  // padding — so `0.6` reads `$0.60` while `0.003` keeps its published precision.
+  return `$${value.toFixed(4).replace(/(\.\d{2}\d*?)0+$/, '$1')}`;
+}
+
+/**
+ * An estimated amount of money. A real but tiny cost must not render as
+ * `$0.00` — that would read as "free" — so anything under a cent says so.
+ */
+export function formatUsdAmount(value: number): string {
+  if (!Number.isFinite(value) || value < 0) return '未知';
+  if (value === 0) return '$0.00';
+  if (value < 0.01) return '<$0.01';
+  return `$${value.toFixed(2)}`;
+}

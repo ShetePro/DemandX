@@ -170,6 +170,8 @@ export async function createFromCatalogAction(input: unknown): Promise<Result<Ca
       modelId: model.id,
       displayName: model.name,
       free: model.free,
+      inputUsdPerMtok: model.inputUsdPerMtok,
+      outputUsdPerMtok: model.outputUsdPerMtok,
     })),
   );
   if (result.ok) revalidatePath(SETTINGS_PATH);

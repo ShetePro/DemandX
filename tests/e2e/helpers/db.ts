@@ -149,3 +149,47 @@ export async function purgeApiCallsByModel(prefix: string): Promise<number> {
   `;
   return removed.length;
 }
+
+/**
+ * A throwaway provider plus one priced model, so the usage page can price a
+ * call. Everything is named with the caller's prefix and the provider is
+ * removed again by `purgeProvidersByPrefix`, which also drops its models.
+ */
+export async function seedPricedProvider(input: {
+  name: string;
+  modelId: string;
+  inputUsdPerMtok: string;
+  outputUsdPerMtok: string;
+}): Promise<number> {
+  const client = db();
+  const rows = await client<{ id: number }[]>`
+    insert into providers (name, kind, base_url, enabled)
+    values (${input.name}, 'openai-compatible', 'https://e2e-priced.test/v1', true)
+    returning id
+  `;
+  const id = rows[0]?.id;
+  if (id === undefined) throw new Error('provider insert returned no row');
+
+  await client`
+    insert into provider_models
+      (provider_id, model_id, source, free, input_usd_per_mtok, output_usd_per_mtok)
+    values (${id}, ${input.modelId}, 'openai-compatible', false,
+            ${input.inputUsdPerMtok}, ${input.outputUsdPerMtok})
+  `;
+  return id;
+}
+
+/** Insert a ledger row against a real provider, so the price join can match. */
+export async function seedProviderCall(input: {
+  providerId: number;
+  model: string;
+  prompt: number;
+  completion: number;
+}): Promise<void> {
+  const client = db();
+  await client`
+    insert into api_calls (provider_id, model, kind, prompt_tokens, completion_tokens)
+    values (${input.providerId}, ${input.model}, 'openai-compatible',
+            ${input.prompt}, ${input.completion})
+  `;
+}

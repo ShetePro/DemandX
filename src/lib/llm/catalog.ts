@@ -1,5 +1,5 @@
 import { asArray, asRecord, asString } from './adapters/http';
-import { freeStatusOf } from './model-pricing';
+import { freeStatusOf, priceFromCost } from './model-pricing';
 import type { ProviderKind } from './types';
 
 /**
@@ -76,6 +76,9 @@ export type CatalogModel = {
   name: string;
   /** `true` when the directory publishes a zero price; `null` when it lists none. */
   free: boolean | null;
+  /** USD per million tokens, from the same document; `null` when absent. */
+  inputUsdPerMtok: number | null;
+  outputUsdPerMtok: number | null;
 };
 
 export type CatalogProvider = {
@@ -349,8 +352,15 @@ function modelsOf(entry: Record<string, unknown>): CatalogModel[] {
     const model = asRecord(value);
     const id = asString(model?.id) ?? key;
     if (id.trim() === '') return [];
+    const price = priceFromCost(model?.cost);
     return [
-      { id, name: asString(model?.name)?.trim() || id, free: freeStatusOf(id, model?.cost) },
+      {
+        id,
+        name: asString(model?.name)?.trim() || id,
+        free: freeStatusOf(id, model?.cost),
+        inputUsdPerMtok: price?.input ?? null,
+        outputUsdPerMtok: price?.output ?? null,
+      },
     ];
   });
 }

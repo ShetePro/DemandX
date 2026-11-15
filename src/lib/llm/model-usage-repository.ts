@@ -36,6 +36,13 @@ function asNumber(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+/** A nullable `numeric` arrives as a string; keep `null` (unknown) distinct from 0. */
+function asOptionalNumber(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const parsed = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 /**
  * `sql` templates hand timestamps back as driver strings, not `Date`. Parsing
  * here keeps the row type honest; an unreadable value becomes `null` rather than
@@ -69,6 +76,8 @@ export async function readModelUsage(days = 30, now: Date = new Date()): Promise
         prompt_tokens: string;
         completion_tokens: string;
         last_call_at: unknown;
+        input_usd_per_mtok: string | null;
+        output_usd_per_mtok: string | null;
       }[]
     >`
       select c.provider_id,
@@ -77,11 +86,19 @@ export async function readModelUsage(days = 30, now: Date = new Date()): Promise
              count(*)::int as calls,
              coalesce(sum(c.prompt_tokens), 0)::bigint as prompt_tokens,
              coalesce(sum(c.completion_tokens), 0)::bigint as completion_tokens,
-             max(c.created_at) as last_call_at
+             max(c.created_at) as last_call_at,
+             m.input_usd_per_mtok,
+             m.output_usd_per_mtok
       from api_calls c
       left join providers p on p.id = c.provider_id
+      -- The price lives on the model cache row. A deleted provider or an
+      -- uncached model id simply yields NULL here, which the page reports as
+      -- "未知" instead of pricing the call at zero.
+      left join provider_models m
+        on m.provider_id = c.provider_id and m.model_id = c.model
       where c.created_at >= ${since.toISOString()}
-      group by c.provider_id, p.name, coalesce(c.model, '未知模型')
+      group by c.provider_id, p.name, coalesce(c.model, '未知模型'),
+               m.input_usd_per_mtok, m.output_usd_per_mtok
       order by coalesce(sum(c.prompt_tokens + c.completion_tokens), 0) desc,
                count(*) desc,
                coalesce(c.model, '未知模型') asc
@@ -112,6 +129,8 @@ export async function readModelUsage(days = 30, now: Date = new Date()): Promise
           promptTokens: asNumber(row.prompt_tokens),
           completionTokens: asNumber(row.completion_tokens),
           lastCallAt: asDate(row.last_call_at),
+          inputUsdPerMtok: asOptionalNumber(row.input_usd_per_mtok),
+          outputUsdPerMtok: asOptionalNumber(row.output_usd_per_mtok),
         })),
         daily: dailyRows.map((row) => ({
           date: row.date,

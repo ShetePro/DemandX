@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatCurrency, formatDuration, formatRelativeTime, formatScore } from './format';
+import {
+  formatCurrency,
+  formatDuration,
+  formatRelativeTime,
+  formatScore,
+  formatUsdAmount,
+  formatUsdPerMtok,
+} from './format';
 
 describe('formatRelativeTime', () => {
   const now = new Date(2026, 9, 30, 12, 0, 0);
@@ -84,5 +91,33 @@ describe('formatCurrency', () => {
 
   it('falls back to plain text for unknown currency codes', () => {
     expect(formatCurrency(1234.5, 'NOTACURRENCY')).toBe('NOTACURRENCY 1234.5');
+  });
+});
+
+describe('formatUsdPerMtok', () => {
+  it('keeps the published precision of a small price', () => {
+    expect(formatUsdPerMtok(0.15)).toBe('$0.15');
+    expect(formatUsdPerMtok(0.003)).toBe('$0.003');
+  });
+
+  it('does not pad a whole-dollar price with cents', () => {
+    expect(formatUsdPerMtok(10)).toBe('$10');
+    expect(formatUsdPerMtok(2.5)).toBe('$2.50');
+  });
+
+  it('renders a published zero as $0', () => {
+    expect(formatUsdPerMtok(0)).toBe('$0');
+  });
+});
+
+describe('formatUsdAmount', () => {
+  it('shows cents for ordinary amounts', () => {
+    expect(formatUsdAmount(12.3456)).toBe('$12.35');
+    expect(formatUsdAmount(0.9)).toBe('$0.90');
+  });
+
+  it('says "under a cent" instead of rounding a real cost to $0.00', () => {
+    expect(formatUsdAmount(0.004)).toBe('<$0.01');
+    expect(formatUsdAmount(0)).toBe('$0.00');
   });
 });

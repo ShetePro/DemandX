@@ -201,13 +201,21 @@ export function ModelChips({
             // Only `true` earns the badge: `null` means the listing published no
             // price, which is not evidence that the model is free.
             const free = model.free === true;
+            // The same published price the usage page estimates spend with, shown
+            // on hover here so the choice can be made where the model is picked.
+            const price =
+              model.free === true
+                ? '免费'
+                : model.inputUsdPerMtok === null || model.outputUsdPerMtok === null
+                  ? '价格未公布'
+                  : `$${model.inputUsdPerMtok} / $${model.outputUsdPerMtok} 每百万 token（入 / 出）`;
             return (
               <li key={model.modelId}>
                 <button
                   type="button"
                   disabled={!external}
                   aria-pressed={selected}
-                  title={external ? label : `仅官方客户端可用，不能加入链：${label}`}
+                  title={external ? `${label} · ${price}` : `仅官方客户端可用，不能加入链：${label}`}
                   onClick={() => onSelect(model)}
                   className={cn(
                     'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-accent',

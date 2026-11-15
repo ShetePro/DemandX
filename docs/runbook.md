@@ -50,13 +50,24 @@ Ctrl-C 一起停；日志按前缀混排，调试单个进程时仍建议分开�
 
 | 区块 | 内容 | 数据来源 |
 | --- | --- | --- |
-| 汇总卡片 | 调用次数、输入 / 输出 token、覆盖模型数 | `api_calls` |
+| 汇总卡片 | 调用次数、输入 / 输出 token、覆盖模型数、估算成本 | `api_calls` + `provider_models` |
 | 每日 token 折线图 | 每天各模型 token（前 4 个模型，其余归入「其他模型」）；没有调用的日期画 0，不插值 | `api_calls` |
 | 各模型 token 柱状图 | 输入 / 输出分段堆叠，取 token 最多的 10 个模型 | `api_calls` |
-| 逐模型明细表 | 次数、入 / 出 token、总 token、占比、最近调用；provider 已删除的行标为「（provider 已删除）」 | `api_calls` |
-| Provider 配额窗口 | 5 小时 / 本周 / 本月请求数与本月 token、月度额度进度条 | `provider_usage` + `providers` |
+| 逐模型明细表 | 次数、入 / 出 token、总 token、占比、单价（入 / 出）、估算成本、最近调用；provider 已删除的行标为「（provider 已删除）」 | `api_calls` + `provider_models` |
+| Provider 配额窗口 | 5 小时 / 本周 / 本月请求数与本月 token、本月估算支出、月度额度进度条 | `api_calls`（本月）+ `provider_usage`（5 小时 / 本周）+ `providers` |
 
 窗口固定 30 天，页面上写明；空窗口显示「最近 30 天没有模型调用记录」而不是空表。`/settings/llm` 不再显示用量面板，只负责配置。
+
+**成本估算**：`provider_models.input_usd_per_mtok` / `output_usd_per_mtok` 保存 provider 公布的价格（USD / **百万** token），来自 models.dev 的 `cost.input/output` 与 OpenCode `/inference/v1/models` 的 `cost.text.input/output.price`（两者都是每百万 token 的美元价）。「拉取模型」时写入，`/settings/llm` 的模型卡片悬停可见单价。
+
+估算 = Σ(输入 token × 输入单价 + 输出 token × 输出单价) / 1e6，是**估算而非账单**：
+
+- 用当前单价乘整段窗口，月中改价会重算整月；
+- 不计算缓存读 / 写折扣、上下文长度阶梯价与推理附加费，只取基础价；
+- 没有公布价格的模型（如 CommandCode 的 `/models` 没有 `cost` 字段）标「未知」，**不按 0 计**；只要有一条调用没价格，月估算前加 `≥` 并列出未定价的调用数；
+- 全部调用都没价格时月支出显示「未知」，不显示 `$0.00`；provider 本月没有调用时也是「未知」而不是 0。
+
+因此数字只能用于横向比较「哪个模型在吃掉预算」，不能当作对账依据。
 
 配置写在数据库里，不依赖环境变量；`/settings/llm` 页面完成 provider → 拉取模型 →
 `bulk` / `quality` 两条链 → 测试连接。

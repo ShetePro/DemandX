@@ -65,6 +65,13 @@ export const providerModels = pgTable(
      * unknown, never "free".
      */
     free: boolean('free'),
+    /**
+     * The list price the provider published, in USD per **million** tokens.
+     * `null` means the listing carried no price; `0` is a published free tier.
+     * Both columns move together — a half-published pair is stored as unknown.
+     */
+    inputUsdPerMtok: numeric('input_usd_per_mtok', { precision: 12, scale: 6 }),
+    outputUsdPerMtok: numeric('output_usd_per_mtok', { precision: 12, scale: 6 }),
   },
   (t) => [primaryKey({ columns: [t.providerId, t.modelId] })],
 );

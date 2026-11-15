@@ -39,11 +39,18 @@ export type ProviderModelRow = {
   source: string | null;
   /** `true` free tier, `false` paid, `null` the listing published no price. */
   free: boolean | null;
+  /**
+   * List price in USD per million tokens, from the same listing. `null` when no
+   * price was published; `0` is a real free tier. Used to estimate spend.
+   */
+  inputUsdPerMtok: number | null;
+  outputUsdPerMtok: number | null;
 };
 
 /**
  * Latest counter per quota window for one provider. Windows without a row read
- * as 0; `monthlySpendUsd` is what the provider reported for its current month.
+ * as 0. The month also carries an estimate computed from the per-call ledger
+ * and the published list prices; it is an estimate, never a billed figure.
  */
 export type ProviderUsageSummary = {
   providerId: number;
@@ -53,7 +60,14 @@ export type ProviderUsageSummary = {
   /** Tokens counted in the current monthly window, recorded locally. */
   monthlyPromptTokens: number;
   monthlyCompletionTokens: number;
-  monthlySpendUsd: number;
+  /**
+   * Estimated USD for calls in the current month. `null` when none of them
+   * could be priced — distinct from `0`, which means every call was priced and
+   * the total really is zero.
+   */
+  monthlyEstimatedUsd: number | null;
+  /** Calls in the month whose model had no published price, so are not in the estimate. */
+  monthlyUnpricedCalls: number;
 };
 
 export type AppErrorCode =

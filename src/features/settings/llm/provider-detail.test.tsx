@@ -48,6 +48,8 @@ const MODEL: ProviderModelRow = {
   displayName: null,
   availableExternally: true,
   free: null,
+  inputUsdPerMtok: null,
+  outputUsdPerMtok: null,
   source: 'ollama',
 };
 
@@ -57,6 +59,8 @@ const OTHER_MODEL: ProviderModelRow = {
   displayName: null,
   availableExternally: true,
   free: null,
+  inputUsdPerMtok: null,
+  outputUsdPerMtok: null,
   source: 'ollama',
 };
 

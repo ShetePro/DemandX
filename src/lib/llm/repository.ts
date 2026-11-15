@@ -170,6 +170,9 @@ const seedModelsSchema = z.array(
     displayName: z.string().trim().min(1).max(200, '显示名过长').nullable().optional(),
     /** From the directory; `null`/absent means it published no price. */
     free: z.boolean().nullable().optional(),
+    /** USD per million tokens, from the same directory entry. */
+    inputUsdPerMtok: z.number().nonnegative().nullable().optional(),
+    outputUsdPerMtok: z.number().nonnegative().nullable().optional(),
   }),
 );
 
@@ -220,6 +223,14 @@ export async function createProviderWithModels(
             source: options.source ?? 'catalog',
             availableExternally: !isOpencodeFreeModel(parsed.value.baseUrl, model.modelId),
             free: model.free ?? freeFromName(model.modelId),
+            inputUsdPerMtok:
+              model.inputUsdPerMtok === null || model.inputUsdPerMtok === undefined
+                ? null
+                : String(model.inputUsdPerMtok),
+            outputUsdPerMtok:
+              model.outputUsdPerMtok === null || model.outputUsdPerMtok === undefined
+                ? null
+                : String(model.outputUsdPerMtok),
           })),
         );
       }

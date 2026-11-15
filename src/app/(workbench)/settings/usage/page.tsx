@@ -6,6 +6,7 @@ import { UsageBarChart, UsageLineChart } from '@/features/settings/usage/usage-c
 import {
   BAR_CHART_LIMIT,
   buildDailySeries,
+  estimateTotal,
   rankByTokens,
   recentDates,
   topModels,
@@ -14,7 +15,7 @@ import { readModelUsage } from '@/lib/llm/model-usage-repository';
 import { getProviderUsage } from '@/lib/llm/usage-repository';
 import { listProviders } from '@/lib/llm/repository';
 import type { ProviderUsageSummary, Result } from '@/lib/llm/types';
-import { formatCompactNumber } from '@/lib/utils/format';
+import { formatCompactNumber, formatUsdAmount } from '@/lib/utils/format';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,7 +29,8 @@ const EMPTY_USAGE: ProviderUsageSummary = {
   monthlyRequests: 0,
   monthlyPromptTokens: 0,
   monthlyCompletionTokens: 0,
-  monthlySpendUsd: 0,
+  monthlyEstimatedUsd: null,
+  monthlyUnpricedCalls: 0,
 };
 
 function errorMessage(result: Result<unknown>): string | null {
@@ -63,6 +65,7 @@ export default async function UsageSettingsPage() {
   const promptTokens = models.reduce((sum, row) => sum + row.promptTokens, 0);
   const completionTokens = models.reduce((sum, row) => sum + row.completionTokens, 0);
   const total = promptTokens + completionTokens;
+  const estimate = estimateTotal(models);
 
   const series = topModels(models);
   const dates = recentDates(WINDOW_DAYS);
@@ -94,7 +97,7 @@ export default async function UsageSettingsPage() {
         </div>
       ) : null}
 
-      <dl className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <dl className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <div className="rounded-xl border border-border bg-surface px-4 py-3 shadow-sm">
           <dt className="text-[11px] text-faint">调用次数</dt>
           <dd className="mt-1 text-lg font-semibold tabular-nums text-fg">{calls}</dd>
@@ -114,6 +117,23 @@ export default async function UsageSettingsPage() {
         <div className="rounded-xl border border-border bg-surface px-4 py-3 shadow-sm">
           <dt className="text-[11px] text-faint">覆盖模型</dt>
           <dd className="mt-1 text-lg font-semibold tabular-nums text-fg">{models.length}</dd>
+        </div>
+        <div className="rounded-xl border border-border bg-surface px-4 py-3 shadow-sm">
+          <dt className="text-[11px] text-faint">
+            估算成本
+            <span className="ml-1 text-[10px] text-faint">按公布单价</span>
+          </dt>
+          <dd className="mt-1 flex items-baseline gap-1">
+            <span className="text-lg font-semibold tabular-nums text-fg">
+              {estimate.pricedModels === 0 ? '未知' : formatUsdAmount(estimate.usd)}
+            </span>
+            {estimate.unpricedModels > 0 ? (
+              <span className="text-[11px] text-warning">
+                （{estimate.unpricedModels} 个模型无价格，覆盖{' '}
+                {formatCompactNumber(estimate.unpricedTokens)} token 未计入）
+              </span>
+            ) : null}
+          </dd>
         </div>
       </dl>
 
@@ -163,6 +183,9 @@ export default async function UsageSettingsPage() {
               </h2>
               <p className="mt-0.5 text-[11px] text-muted">
                 同一模型 id 由不同 provider 提供时分开统计：价格不同，合并会隐藏这件事。
+                单价取 provider 最近一次拉取模型时公布的价格（USD / 百万 token）；
+                没有公布价格的模型标「未知」，不按 0 计。估算成本用当前单价乘本窗口的
+                token，未计缓存折扣与阶梯价，不等于账单。
               </p>
             </div>
             <ModelUsageTable rows={models} />

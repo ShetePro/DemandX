@@ -5,7 +5,7 @@ import { db } from '@/lib/db/client';
 import { providerModels, providers } from '@/lib/db/schema';
 
 import { asArray, asRecord, asString, trimBase } from './adapters/http';
-import { freeFromName, freeStatusOf } from './model-pricing';
+import { freeFromName, freeStatusOf, priceFromCost } from './model-pricing';
 import { isOpencodeFreeModel } from './provider-headers';
 import { resolveApiKey } from './repository';
 import type { AppErrorCode, ProviderKind, ProviderModelRow, Result } from './types';
@@ -32,7 +32,15 @@ type RemoteModel = {
   availableExternally: boolean;
   /** `null` when the listing published no price at all. */
   free: boolean | null;
+  /** USD per million tokens; `null` when the listing published no price. */
+  inputUsdPerMtok: number | null;
+  outputUsdPerMtok: number | null;
 };
+
+function priceOf(cost: unknown): Pick<RemoteModel, 'inputUsdPerMtok' | 'outputUsdPerMtok'> {
+  const price = priceFromCost(cost);
+  return { inputUsdPerMtok: price?.input ?? null, outputUsdPerMtok: price?.output ?? null };
+}
 
 function fail<T>(code: AppErrorCode, message: string): Result<T> {
   return { ok: false, code, message };
@@ -91,6 +99,10 @@ function parseOllamaModels(body: unknown): RemoteModel[] {
         displayName: asString(record?.name) ?? null,
         availableExternally: true,
         free: true,
+        // A local daemon bills nothing per token, and the tags payload carries
+        // no price field: $0 here is a fact about running it on this machine.
+        inputUsdPerMtok: 0,
+        outputUsdPerMtok: 0,
       },
     ];
   });
@@ -118,6 +130,7 @@ function parseOpenAiModels(
         // A published price wins; the vendor's own `*free` naming is the
         // fallback when the listing carries no `cost` at all.
         free: freeStatusOf(modelId, record?.cost),
+        ...priceOf(record?.cost),
       },
     ];
   });
@@ -183,6 +196,9 @@ function toModelRow(row: typeof providerModels.$inferSelect): ProviderModelRow {
     displayName: row.displayName,
     availableExternally: row.availableExternally === true,
     source: row.source,
+    // `numeric` reaches us as a string; the page multiplies these as numbers.
+    inputUsdPerMtok: row.inputUsdPerMtok === null ? null : Number(row.inputUsdPerMtok),
+    outputUsdPerMtok: row.outputUsdPerMtok === null ? null : Number(row.outputUsdPerMtok),
     // Rows cached before prices were recorded have no value to read, but the
     // vendor's own `*free` naming is evidence in itself; the badged state is
     // resolved here so every reader (chips, chain picker) agrees.
@@ -254,6 +270,8 @@ export async function refreshModels(providerId: number): Promise<Result<Provider
     availableExternally: model.availableExternally,
     source: provider.kind,
     free: model.free,
+    inputUsdPerMtok: model.inputUsdPerMtok === null ? null : String(model.inputUsdPerMtok),
+    outputUsdPerMtok: model.outputUsdPerMtok === null ? null : String(model.outputUsdPerMtok),
   }));
 
   try {
@@ -289,6 +307,11 @@ export async function refreshModels(providerId: number): Promise<Result<Provider
             // the provider stopped publishing prices, keep what was last known
             // rather than silently dropping a real free tier.
             free: sql`coalesce(excluded.free, ${providerModels.free})`,
+            // Same rule for prices: the newest published number wins, and a
+            // listing that stopped publishing keeps the last known one rather
+            // than turning a real price into unknown.
+            inputUsdPerMtok: sql`coalesce(excluded.input_usd_per_mtok, ${providerModels.inputUsdPerMtok})`,
+            outputUsdPerMtok: sql`coalesce(excluded.output_usd_per_mtok, ${providerModels.outputUsdPerMtok})`,
             source: sql`excluded.source`,
           },
         });
@@ -341,6 +364,8 @@ export async function addModel(
         // No price is published for a hand-typed model id; the vendor's own
         // `*free` naming is the only evidence available here.
         free: freeFromName(modelId),
+        inputUsdPerMtok: null,
+        outputUsdPerMtok: null,
       })
       .onConflictDoUpdate({
         target: [providerModels.providerId, providerModels.modelId],

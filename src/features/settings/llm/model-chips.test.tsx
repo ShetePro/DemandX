@@ -47,6 +47,8 @@ const MODELS: ProviderModelRow[] = [
     displayName: null,
     availableExternally: true,
     free: null,
+    inputUsdPerMtok: null,
+    outputUsdPerMtok: null,
     source: 'manual',
   },
   {
@@ -55,6 +57,8 @@ const MODELS: ProviderModelRow[] = [
     displayName: null,
     availableExternally: false,
     free: null,
+    inputUsdPerMtok: null,
+    outputUsdPerMtok: null,
     source: 'manual',
   },
   {
@@ -63,6 +67,8 @@ const MODELS: ProviderModelRow[] = [
     displayName: null,
     availableExternally: true,
     free: true,
+    inputUsdPerMtok: null,
+    outputUsdPerMtok: null,
     source: 'openai-compatible',
   },
   {
@@ -71,6 +77,8 @@ const MODELS: ProviderModelRow[] = [
     displayName: null,
     availableExternally: true,
     free: null,
+    inputUsdPerMtok: null,
+    outputUsdPerMtok: null,
     source: 'openai-compatible',
   },
 ];
@@ -116,6 +124,8 @@ describe('ModelChips', () => {
         displayName: null,
         availableExternally: false,
         free: null,
+        inputUsdPerMtok: null,
+        outputUsdPerMtok: null,
         source: 'manual',
       },
     });
@@ -146,6 +156,33 @@ describe('ModelChips', () => {
     expect(screen.getByRole('button', { name: 'kb-unknown-price' })).not.toHaveTextContent(
       '免费',
     );
+  });
+
+  it('puts the published unit price in the chip tooltip', () => {
+    const priced: ProviderModelRow = {
+      ...MODELS[0]!,
+      modelId: 'priced-model',
+      free: false,
+      inputUsdPerMtok: 0.15,
+      outputUsdPerMtok: 0.6,
+    };
+    render(
+      <ModelChips
+        provider={PROVIDER}
+        models={[priced, ...MODELS]}
+        membership={{ bulk: new Set(), quality: new Set() }}
+        selectedModelId={null}
+        onSelect={() => {}}
+      />,
+    );
+
+    expect(
+      screen.getByRole('button', { name: /priced-model/ }).getAttribute('title'),
+    ).toContain('$0.15 / $0.6 每百万 token（入 / 出）');
+    // An unpriced model says so rather than showing a zero.
+    expect(
+      screen.getByRole('button', { name: 'kb-unknown-price' }).getAttribute('title'),
+    ).toContain('价格未公布');
   });
 
   it('selects a model and deselects it when clicked again', async () => {

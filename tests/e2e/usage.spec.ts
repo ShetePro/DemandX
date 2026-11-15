@@ -1,6 +1,13 @@
 import { expect, test } from '@playwright/test';
 
-import { closeDb, purgeApiCallsByModel, seedApiCalls } from './helpers/db';
+import {
+  closeDb,
+  purgeApiCallsByModel,
+  purgeProvidersByPrefix,
+  seedApiCalls,
+  seedPricedProvider,
+  seedProviderCall,
+} from './helpers/db';
 
 /**
  * `/settings/usage` reads the real `api_calls` ledger. The suite seeds its own
@@ -17,6 +24,14 @@ const MODEL_PREFIX = 'e2e-usage-';
 const HEAVY = `${MODEL_PREFIX}heavy`;
 const LIGHT = `${MODEL_PREFIX}light`;
 
+/**
+ * Priced rows need a real provider: the price is joined from `provider_models`,
+ * so a `provider_id = null` call can never be priced. $2 / $6 per Mtok makes the
+ * arithmetic checkable by hand (1M in + 1M out = $8).
+ */
+const PROVIDER_NAME = 'e2e-usage-priced';
+const PRICED_MODEL = `${MODEL_PREFIX}priced`;
+
 test.describe('用量页', () => {
   test.describe.configure({ mode: 'serial', timeout: 120_000 });
 
@@ -31,7 +46,42 @@ test.describe('用量页', () => {
 
   test.afterAll(async () => {
     await purgeApiCallsByModel(`${MODEL_PREFIX}%`);
+    await purgeProvidersByPrefix(`${PROVIDER_NAME}%`);
     await closeDb();
+  });
+
+  test('按公布单价估算成本，未公布价格的模型不按 0 计', async ({ page }) => {
+    await purgeProvidersByPrefix(`${PROVIDER_NAME}%`);
+    const providerId = await seedPricedProvider({
+      name: PROVIDER_NAME,
+      modelId: PRICED_MODEL,
+      inputUsdPerMtok: '2',
+      outputUsdPerMtok: '6',
+    });
+    await seedProviderCall({
+      providerId,
+      model: PRICED_MODEL,
+      prompt: 1_000_000,
+      completion: 1_000_000,
+    });
+
+    await page.goto('/settings/usage');
+
+    const priced = page.getByRole('row', { name: new RegExp(PRICED_MODEL) });
+    await expect(priced).toContainText('$2.00 / $6.00');
+    await expect(priced).toContainText('$8.00');
+
+    // The seeded unpriced rows (provider_id = null) have no price to join, so
+    // they must read 未知 rather than being priced at zero.
+    const unpriced = page.getByRole('row', { name: new RegExp(HEAVY) });
+    await expect(unpriced).toContainText('未知');
+
+    // The page summary is a partial sum and says how much it omits.
+    await expect(page.getByText(/个模型无价格/)).toBeVisible();
+
+    // The provider panel carries the same estimate and its coverage warning.
+    const panel = page.getByRole('region', { name: PROVIDER_NAME });
+    await expect(panel).toContainText('本月支出按公布单价估算');
   });
 
   test('按模型汇总次数与 token', async ({ page }) => {

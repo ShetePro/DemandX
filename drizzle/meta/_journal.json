@@ -64,6 +64,13 @@
       "when": 1794737184433,
       "tag": "0008_flippant_rhino",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1794743082643,
+      "tag": "0009_green_king_cobra",
+      "breakpoints": true
     }
   ]
 }

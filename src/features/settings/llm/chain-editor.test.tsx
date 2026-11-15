@@ -45,6 +45,8 @@ const MODELS: ProviderModelRow[] = [
     displayName: null,
     availableExternally: true,
     free: null,
+    inputUsdPerMtok: null,
+    outputUsdPerMtok: null,
     source: 'ollama',
   },
   {
@@ -53,6 +55,8 @@ const MODELS: ProviderModelRow[] = [
     displayName: null,
     availableExternally: true,
     free: null,
+    inputUsdPerMtok: null,
+    outputUsdPerMtok: null,
     source: 'ollama',
   },
   {
@@ -61,6 +65,8 @@ const MODELS: ProviderModelRow[] = [
     displayName: null,
     availableExternally: true,
     free: null,
+    inputUsdPerMtok: null,
+    outputUsdPerMtok: null,
     source: 'ollama',
   },
   {
@@ -69,6 +75,8 @@ const MODELS: ProviderModelRow[] = [
     displayName: null,
     availableExternally: true,
     free: true,
+    inputUsdPerMtok: null,
+    outputUsdPerMtok: null,
     source: 'ollama',
   },
 ];

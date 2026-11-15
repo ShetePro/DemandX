@@ -49,11 +49,53 @@ describe('mapCatalog', () => {
     expect(deepseek.env).toBe('DEEPSEEK_API_KEY');
     expect(deepseek.group).toBe('domestic');
     expect(deepseek.models).toEqual([
-      { id: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash', free: null },
+      {
+        id: 'deepseek-v4-flash',
+        name: 'DeepSeek V4 Flash',
+        free: null,
+        inputUsdPerMtok: null,
+        outputUsdPerMtok: null,
+      },
       {
         id: 'deepseek-v4-flash-vision-exp',
         name: 'DeepSeek V4 Flash Vision Exp',
         free: null,
+        inputUsdPerMtok: null,
+        outputUsdPerMtok: null,
+      },
+    ]);
+  });
+
+  it('carries the published unit price alongside the free flag', () => {
+    const providers = mapCatalog({
+      priced: {
+        id: 'priced',
+        name: 'Priced',
+        npm: '@ai-sdk/openai-compatible',
+        api: 'https://priced.test/v1',
+        models: {
+          'paid-model': { id: 'paid-model', name: 'Paid', cost: { input: 2, output: 6 } },
+          'free-model': {
+            id: 'free-model',
+            name: 'Free',
+            cost: { input: 0, output: 0 },
+          },
+          'unpriced-model': { id: 'unpriced-model', name: 'Unpriced' },
+        },
+      },
+    });
+
+    // Directory order, not sorted: the settings page keeps whatever the
+    // document listed so a refresh does not reshuffle the chips.
+    expect(find(providers, 'priced').models).toEqual([
+      { id: 'paid-model', name: 'Paid', free: false, inputUsdPerMtok: 2, outputUsdPerMtok: 6 },
+      { id: 'free-model', name: 'Free', free: true, inputUsdPerMtok: 0, outputUsdPerMtok: 0 },
+      {
+        id: 'unpriced-model',
+        name: 'Unpriced',
+        free: null,
+        inputUsdPerMtok: null,
+        outputUsdPerMtok: null,
       },
     ]);
   });

@@ -12,7 +12,8 @@ const USAGE: ProviderUsageSummary = {
   monthlyRequests: 40,
   monthlyPromptTokens: 12_345,
   monthlyCompletionTokens: 678,
-  monthlySpendUsd: 9.6,
+  monthlyEstimatedUsd: 9.6,
+  monthlyUnpricedCalls: 0,
 };
 
 function provider(overrides: Partial<ProviderRow> = {}): ProviderRow {
@@ -49,5 +50,40 @@ describe('ProviderUsagePanel', () => {
     expect(bars[0]).toHaveAttribute('aria-valuenow', '12');
     expect(screen.getByText('$9.60 / $80.00')).toBeInTheDocument();
     expect(screen.getByText('5 小时 / 本周为计数，相对最忙窗口，非配额')).toBeInTheDocument();
+    expect(screen.getByText('本月支出按公布单价估算')).toBeInTheDocument();
+  });
+
+  it('marks the estimate as a lower bound when some calls have no price', () => {
+    render(
+      <ProviderUsagePanel
+        provider={provider({ monthlyAllowanceUsd: 80 })}
+        usage={{ ...USAGE, monthlyUnpricedCalls: 3 }}
+      />,
+    );
+
+    expect(screen.getByText('≥$9.60 / $80.00')).toBeInTheDocument();
+    expect(screen.getByText('3 次调用没有公布价格，未计入估算')).toBeInTheDocument();
+  });
+
+  it('shows the month estimate even without a declared allowance', () => {
+    render(<ProviderUsagePanel provider={provider()} usage={USAGE} />);
+
+    // No bar (no budget to draw against) but the estimate is still the answer
+    // to "what did this month cost".
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(screen.getByText('$9.60')).toBeInTheDocument();
+    expect(screen.getByText('本月支出按公布单价估算')).toBeInTheDocument();
+  });
+
+  it('shows 未知 when no call in the month could be priced', () => {
+    render(
+      <ProviderUsagePanel
+        provider={provider({ monthlyAllowanceUsd: 80 })}
+        usage={{ ...USAGE, monthlyEstimatedUsd: null, monthlyUnpricedCalls: 5 }}
+      />,
+    );
+
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(screen.getByText('未知 / $80.00')).toBeInTheDocument();
   });
 });

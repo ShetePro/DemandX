@@ -144,6 +144,36 @@ suite('refreshModels', () => {
     expect(init).toMatchObject({ headers: expect.any(Object) });
   });
 
+  it('stores the published unit price so spend can be estimated later', async () => {
+    const providerId = await seedProvider('OpenCode Go', 'https://opencode.ai/inference/go');
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          object: 'list',
+          data: [
+            { id: 'grok-4.7', cost: { text: { input: { price: 2 }, output: { price: 6 } } } },
+            { id: 'beam-free', cost: { text: { input: { price: 0 }, output: { price: 0 } } } },
+            { id: 'kb-unknown' },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await repo.refreshModels(providerId);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(
+      result.value.map((model) => [model.modelId, model.inputUsdPerMtok, model.outputUsdPerMtok]),
+    ).toEqual([
+      ['beam-free', 0, 0],
+      ['grok-4.7', 2, 6],
+      ['kb-unknown', null, null],
+    ]);
+  });
+
   it('records the published price of each discovered model', async () => {
     const providerId = await seedProvider('OpenCode Go', 'https://opencode.ai/inference/go');
     const fetchMock = vi.fn().mockResolvedValue(
