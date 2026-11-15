@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils/cn';
 
 const TABS: ReadonlyArray<{ href: string; label: string }> = [
   { href: '/settings/llm', label: 'LLM 与模型' },
+  { href: '/settings/usage', label: '用量' },
   { href: '/settings/crawl', label: '采集设置' },
 ];
 

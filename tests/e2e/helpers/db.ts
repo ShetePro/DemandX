@@ -124,3 +124,28 @@ export async function storedMessages(
   `;
   return rows.map((row) => ({ role: row.role, parts: row.parts }));
 }
+
+/**
+ * Seed `api_calls` rows for the usage page. The model ids carry the suite
+ * prefix so `purgeApiCallsByModel` can remove exactly these rows and the shared
+ * database keeps whatever real history it had.
+ */
+export async function seedApiCalls(
+  calls: ReadonlyArray<{ model: string; prompt: number; completion: number }>,
+): Promise<void> {
+  const client = db();
+  for (const call of calls) {
+    await client`
+      insert into api_calls (provider_id, model, kind, prompt_tokens, completion_tokens)
+      values (null, ${call.model}, 'openai-compatible', ${call.prompt}, ${call.completion})
+    `;
+  }
+}
+
+export async function purgeApiCallsByModel(prefix: string): Promise<number> {
+  const client = db();
+  const removed = await client<{ id: number }[]>`
+    delete from api_calls where model like ${prefix} returning id
+  `;
+  return removed.length;
+}

@@ -28,7 +28,7 @@ export const SETTINGS_ITEM: NavItem = {
   href: '/settings/llm',
   label: 'LLM 与采集',
   icon: SlidersHorizontal,
-  keywords: ['设置', 'settings', 'llm', '采集'],
+  keywords: ['设置', 'settings', 'llm', '采集', '用量'],
   isActive: (pathname) => {
     const path = normalize(pathname);
     return path === '/settings' || path.startsWith('/settings/');

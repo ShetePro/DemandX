@@ -73,3 +73,13 @@ export function formatCurrency(amount: number, currency: string): string {
     return `${currency} ${amount}`;
   }
 }
+
+/**
+ * Compact count for dense UI: exact below a thousand (so a small number stays
+ * readable), one decimal of `k` above it. Used by token counters, where the
+ * useful signal is magnitude and the exact figure is in the tooltip/table.
+ */
+export function formatCompactNumber(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0';
+  return value < 1000 ? String(value) : `${(value / 1000).toFixed(1)}k`;
+}
