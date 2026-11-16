@@ -36,10 +36,12 @@ export function fallbackAngleFor(query: string): string {
 }
 
 /**
- * The planner must not hang the interactive scan; fallback is cheap. This is
- * the ceiling for one attempt, and the scan budget can still grant less.
+ * Ceiling for one planning attempt. Measured on this machine, a working bulk
+ * model needs ~45s for the plan prompt (5k characters of trends and history), so
+ * 30s aborted every real answer and made the plan look permanently broken.
+ * The scan budget still caps this: the planner is granted 25% of what is left.
  */
-export const PLAN_TIMEOUT_MS = 30_000;
+export const PLAN_TIMEOUT_MS = 45_000;
 
 
 /**
@@ -81,7 +83,32 @@ export interface PlanPorts {
    * Absent means "no shared budget": the planner falls back to its own ceiling.
    */
   budgetMs?: number;
+  /**
+   * Called when the model did not answer (timeout, or every chain item failed).
+   *
+   * Falling back to the template plan here would be a silent downgrade: the
+   * operator sees a normal scan, gets template-shaped ideas, and never learns
+   * the model is unreachable. The caller uses this to stop the round and say
+   * which provider to switch away from.
+   */
+  onModelFailure?: (failure: PlanModelFailure) => void;
 }
+
+/** Why the model could not plan; the caller decides whether to abort. */
+export interface PlanModelFailure {
+  code: 'LLM_TIMEOUT' | 'LLM_UNAVAILABLE';
+  message: string;
+}
+
+/** The chain reports a per-item timeout inside its summary message. */
+const TIMEOUT_HINT = /timeout|超时|timed out/i;
+
+/**
+ * Extra wait for the chain's own failure summary after the abort fires. The
+ * adapters reject within milliseconds of the abort, so this only covers the
+ * "provider never settles at all" case that the race exists for.
+ */
+const STUCK_GRACE_MS = 2_000;
 
 export interface PlanPrompt {
   system: string;
@@ -248,13 +275,24 @@ export async function planScan(ports: PlanPorts): Promise<DiscoveryPlan> {
 
     // Text + local validation: some providers hang on `response_format` and
     // the plan prompt already spells out the JSON shape.
-    const asked = await ports.llm
-      .text({ system: prompt.system, user: prompt.user }, {
-        profile: 'bulk',
-        timeoutMs: attemptMs,
-        signal: controller.signal,
-      })
-      .catch(() => null);
+    //
+    // The chain aborts every in-flight request at `attemptMs` and then returns
+    // its own summary (`provider#model: timeout、…`), which is the message the
+    // operator needs. The race is only a safety net for a provider — or an
+    // adapter bug — that never settles even after the abort, so it fires a few
+    // seconds later and lets the real failure win whenever there is one.
+    const asked = await Promise.race([
+      ports.llm
+        .text({ system: prompt.system, user: prompt.user }, {
+          profile: 'bulk',
+          timeoutMs: attemptMs,
+          signal: controller.signal,
+        })
+        .catch(() => null),
+      new Promise<null>((resolve) => {
+        setTimeout(() => resolve(null), attemptMs + STUCK_GRACE_MS).unref?.();
+      }),
+    ]);
 
     if (asked !== null && asked.ok) {
       const parsed = parseJsonObject(asked.value.text);
@@ -268,9 +306,27 @@ export async function planScan(ports: PlanPorts): Promise<DiscoveryPlan> {
         );
         if (plan !== null) return plan;
       }
+      // The model answered but its plan was unusable: a second attempt with a
+      // corrective hint is cheap and often fixes it. Not a provider failure.
+      hint = '上一轮的角度在同一买家领域内重复，或覆盖了最近扫描已用过的领域。请让每个角度来自不同领域，并避开已覆盖领域。';
+      continue;
     }
 
-    hint = '上一轮的角度在同一买家领域内重复，或覆盖了最近扫描已用过的领域。请让每个角度来自不同领域，并避开已覆盖领域。';
+    // No answer at all: the provider is unreachable or too slow. Report it and
+    // stop — retrying the same chain only spends the scan's remaining budget.
+    if (asked === null) {
+      const seconds = Math.max(1, Math.round(attemptMs / 1000));
+      ports.onModelFailure?.({
+        code: 'LLM_TIMEOUT',
+        message: `规划请求在 ${seconds} 秒内没有返回（超时或被中断）`,
+      });
+      break;
+    }
+    ports.onModelFailure?.({
+      code: TIMEOUT_HINT.test(asked.message) ? 'LLM_TIMEOUT' : 'LLM_UNAVAILABLE',
+      message: asked.message,
+    });
+    break;
   }
 
   scanLog(`plan fallback: model plan unavailable (timeout or invalid output)`);

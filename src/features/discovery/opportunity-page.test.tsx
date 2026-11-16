@@ -307,6 +307,32 @@ describe('OpportunityPage', () => {
     );
   });
 
+  it('points at the settings page when the model never answered', async () => {
+    const find = vi.fn(async () => ({
+      ok: false as const,
+      code: 'LLM_TIMEOUT',
+      message:
+        '规划阶段没有拿到模型回复（规划请求在 30 秒内没有返回）。本轮已停止检索；请到 /settings/llm 切换 provider 或模型后重试。',
+    }));
+    render(<OpportunityPage find={find} start={vi.fn()} />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('规划请求在 30 秒内没有返回');
+    const link = screen.getByRole('link', { name: '去设置里切换模型' });
+    expect(link).toHaveAttribute('href', '/settings/llm');
+  });
+
+  it('does not offer the settings link for an unrelated failure', async () => {
+    const find = vi.fn(async () => ({
+      ok: false as const,
+      code: 'NO_SOURCES',
+      message: '通过商业相关性筛选的片段只有 0 条',
+    }));
+    render(<OpportunityPage find={find} start={vi.fn()} />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('片段只有 0 条');
+    expect(screen.queryByRole('link', { name: '去设置里切换模型' })).not.toBeInTheDocument();
+  });
+
   it('marks planning as done and searching as active when the phase advances', async () => {
     const pending = deferred<{ ok: true; value: DiscoveryResult }>();
     const find = vi.fn(

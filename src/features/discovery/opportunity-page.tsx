@@ -1,6 +1,7 @@
 'use client';
 
 import { ArrowUpRight, Check, Lightbulb, Radar, RefreshCw, Sparkles, X } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { toast } from 'sonner';
@@ -20,6 +21,12 @@ const SCAN_PHRASES = [
   '知乎 · “为什么 没有”',
   '论坛 · “太麻烦 吐槽”',
 ] as const;
+
+/** Codes that mean "the provider did not answer", i.e. the operator must act. */
+const MODEL_FAILURE_CODES: ReadonlySet<string> = new Set([
+  'LLM_TIMEOUT',
+  'LLM_UNAVAILABLE',
+]);
 
 const STEP_LABELS = [
   '按最近热点与历史扫描规划新角度',
@@ -84,7 +91,11 @@ export function OpportunityPage({
   /** Empty means "let the model plan"; otherwise the scan must use these. */
   const [directions, setDirections] = useState<string[]>([]);
   const [scanning, setScanning] = useState(true);
-  const [error, setError] = useState<{ message: string; partial?: ScanPartial } | null>(null);
+  const [error, setError] = useState<{
+    code: string;
+    message: string;
+    partial?: ScanPartial;
+  } | null>(null);
   const [starting, setStarting] = useState<string | null>(null);
   const [phrase, setPhrase] = useState(0);
   const [elapsed, setElapsed] = useState(0);
@@ -121,13 +132,14 @@ export function OpportunityPage({
         setBatches((previous) => [...previous, result.value]);
       } else {
         setError({
+          code: result.code,
           message: result.message,
           ...(result.partial === undefined ? {} : { partial: result.partial }),
         });
       }
     } catch {
       if (id === requestId.current) {
-        setError({ message: '扫描失败：网络或服务端错误，请重试。' });
+        setError({ code: 'NETWORK', message: '扫描失败：网络或服务端错误，请重试。' });
       }
     } finally {
       scanInFlight.current = false;
@@ -263,6 +275,14 @@ export function OpportunityPage({
           className="flex flex-col items-start gap-3 rounded-2xl border border-danger/40 bg-danger-soft px-5 py-4"
         >
           <p className="text-sm text-danger">{error.message}</p>
+          {MODEL_FAILURE_CODES.has(error.code) ? (
+            <Link
+              href="/settings/llm"
+              className="rounded-lg border border-danger/40 px-3 py-1.5 text-[13px] text-danger hover:bg-danger/10"
+            >
+              去设置里切换模型
+            </Link>
+          ) : null}
           {error.partial !== undefined && error.partial.sources.length > 0 ? (
             <div className="w-full rounded-lg border border-border/60 bg-surface/60 px-3 py-2 text-[11px] text-muted">
               <p className="text-fg">

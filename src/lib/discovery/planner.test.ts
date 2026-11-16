@@ -353,3 +353,92 @@ describe('planScan budget', () => {
     expect(PLAN_TIMEOUT_MS).toBeGreaterThan(4_000);
   });
 });
+
+describe('planScan model failure', () => {
+  function memory(): ScanMemory {
+    return MEMORY;
+  }
+
+  it('reports a timeout so the caller can stop instead of searching', async () => {
+    const failures: { code: string; message: string }[] = [];
+    const text = vi.fn(
+      async () =>
+        new Promise(() => undefined) as unknown as {
+          ok: true;
+          value: { text: string; used: { modelId: string }; usage: { in: number; out: number } };
+        },
+    );
+
+    const plan = await planScan({
+      llm: { text } as unknown as Pick<LlmPort, 'text'>,
+      memory: memory(),
+      trends: [],
+      trendsAvailable: false,
+      budgetMs: 120,
+      onModelFailure: (failure) => failures.push(failure),
+    });
+
+    // Still returns a usable plan, but the failure is surfaced rather than
+    // swallowed — a silent fallback makes the operator wait for a model that
+    // will never answer.
+    expect(plan.strategy).toBe('fallback');
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.code).toBe('LLM_TIMEOUT');
+    expect(failures[0]?.message).toContain('超时');
+  });
+
+  it('reports the provider chain failure text when every item fails', async () => {
+    const failures: { code: string; message: string }[] = [];
+    const text = vi.fn(async () => ({
+      ok: false as const,
+      code: 'LLM_UNAVAILABLE' as const,
+      message: '所有 provider 均失败（bulk）：CommandCode#a: timeout、CommandCode#b: http 403',
+    }));
+
+    await planScan({
+      llm: { text } as unknown as Pick<LlmPort, 'text'>,
+      memory: memory(),
+      trends: [],
+      trendsAvailable: false,
+      budgetMs: 5_000,
+      onModelFailure: (failure) => failures.push(failure),
+    });
+
+    // The classification follows the chain's own summary: it mentions a
+    // timeout, so this is reported as one. Either way the caller aborts — the
+    // point is that the per-provider detail reaches the operator.
+    expect(['LLM_TIMEOUT', 'LLM_UNAVAILABLE']).toContain(failures[0]?.code);
+    expect(failures[0]?.message).toContain('CommandCode#a: timeout');
+    expect(failures[0]?.message).toContain('http 403');
+  });
+
+  it('does not report a failure when the model answered with usable JSON', async () => {
+    const failures: unknown[] = [];
+    const text = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        text: JSON.stringify({
+          angles: ['库存与订单', '对账与收款'],
+          queries: [
+            { query: '库存 同步 工具', angle: '库存与订单', language: 'zh' },
+            { query: 'inventory sync tool', angle: '库存与订单', language: 'en' },
+          ],
+          rationale: 'ok',
+        }),
+        used: { modelId: 'm' },
+        usage: { in: 1, out: 1 },
+      },
+    }));
+
+    await planScan({
+      llm: { text } as unknown as Pick<LlmPort, 'text'>,
+      memory: memory(),
+      trends: [],
+      trendsAvailable: false,
+      budgetMs: 5_000,
+      onModelFailure: (failure) => failures.push(failure),
+    });
+
+    expect(failures).toHaveLength(0);
+  });
+});

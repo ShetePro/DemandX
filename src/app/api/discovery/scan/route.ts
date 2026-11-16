@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { createScanBudget, remainingMs } from '@/lib/discovery/budget';
 import { findOpportunities } from '@/lib/discovery/find';
 import { loadScanMemory, priorFingerprints, recordScan } from '@/lib/discovery/memory';
-import { planScan } from '@/lib/discovery/planner';
+import { PLAN_TIMEOUT_MS, planScan, type PlanModelFailure } from '@/lib/discovery/planner';
 import { pickDiscoveryQueries } from '@/lib/discovery/queries';
 import { createDiscoveryRuntime } from '@/lib/discovery/runtime';
 import { fetchTrends } from '@/lib/discovery/trends';
@@ -140,14 +140,35 @@ export async function POST(request: Request): Promise<Response> {
           if (attempt > 0 && remainingMs(budget) < SCAN_BUDGET_MS / 3) break;
 
           send({ type: 'phase', phase: 'plan' satisfies Phase, detail: attempt });
+          // A box, not a `let`: TypeScript narrows a `let` assigned inside a
+          // callback to `null` and would reject the read below.
+          const failureBox: { current: PlanModelFailure | null } = { current: null };
           const plan: DiscoveryPlan = await planScan({
             llm: runtime.llm,
             memory: attemptMemory,
             trends: trendItems,
             trendsAvailable: trends.ok,
             directions: parsed.data.directions ?? [],
-            budgetMs: budget.slice(Date.now(), { share: 0.25 }),
+            budgetMs: budget.slice(Date.now(), { share: 0.25, ceilingMs: PLAN_TIMEOUT_MS }),
+            onModelFailure: (failure) => {
+              failureBox.current = failure;
+            },
           });
+
+          // The model did not answer at all. Searching next would spend the
+          // remaining budget on snippets that nothing can analyse, and a second
+          // attempt would hit the same provider — stop and name the problem.
+          // (A model that *answered* with an unusable plan still falls back:
+          // the template round is a real result, not a cover-up.)
+          const planFailure = failureBox.current;
+          if (planFailure !== null) {
+            send({
+              type: 'error',
+              code: planFailure.code,
+              message: `规划阶段没有拿到模型回复：${planFailure.message}。本轮已停止检索，没有继续消耗检索配额；请到 /settings/llm 切换 provider 或模型后重试。`,
+            });
+            return;
+          }
 
           // English queries first: the capped community ports (Reddit, GitHub)
           // only see the first few, and their corpus is English.
