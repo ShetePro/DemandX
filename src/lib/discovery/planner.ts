@@ -36,12 +36,18 @@ export function fallbackAngleFor(query: string): string {
 }
 
 /**
- * Ceiling for one planning attempt. Measured on this machine, a working bulk
- * model needs ~45s for the plan prompt (5k characters of trends and history), so
- * 30s aborted every real answer and made the plan look permanently broken.
- * The scan budget still caps this: the planner is granted 25% of what is left.
+ * Ceiling for one planning attempt, measured rather than guessed.
+ *
+ * On this machine the plan prompt (5k characters) took 36–71s across five runs,
+ * and a 429-character prompt still took 27–40s: the cost is the 1.7k–3.4k
+ * output tokens a reasoning model writes, not the input. A 45s ceiling therefore
+ * aborted roughly half of the real answers, which then looked like "the model
+ * is broken" even though 测试连接 (one sentence, 15s) passed.
+ *
+ * 110s covers the slowest observed answer with margin. The scan budget still
+ * caps this — see `PLAN_SHARE` in the route.
  */
-export const PLAN_TIMEOUT_MS = 45_000;
+export const PLAN_TIMEOUT_MS = 110_000;
 
 
 /**
@@ -255,14 +261,16 @@ export async function planScan(ports: PlanPorts): Promise<DiscoveryPlan> {
     scanLog('plan fallback: no time left in the scan budget');
     return fallbackPlan(random, directions);
   }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), attemptMs);
-  try {
+  // A deadline, not an abort signal: `signal` cancels the entire chain, so one
+  // slow model would stop the search before any fallback was tried and the
+  // error would name a single provider even though four were configured. The
+  // chain divides what is left across the items it has not tried yet.
+  const deadlineAt = Date.now() + attemptMs;
   // Two attempts: a small model often puts six angles in one domain on the
   // first try; the corrective prompt names the problem instead of falling
   // straight back to the generic pool.
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    if (controller.signal.aborted) break;
+    if (Date.now() >= deadlineAt) break;
     const prompt = buildPlanPrompt(
       ports.memory,
       ports.trends,
@@ -276,21 +284,25 @@ export async function planScan(ports: PlanPorts): Promise<DiscoveryPlan> {
     // Text + local validation: some providers hang on `response_format` and
     // the plan prompt already spells out the JSON shape.
     //
-    // The chain aborts every in-flight request at `attemptMs` and then returns
-    // its own summary (`provider#model: timeout、…`), which is the message the
-    // operator needs. The race is only a safety net for a provider — or an
-    // adapter bug — that never settles even after the abort, so it fires a few
-    // seconds later and lets the real failure win whenever there is one.
+    // The race is a safety net for a provider — or an adapter bug — that never
+    // settles even after its own timeout, so the phase always returns. It fires
+    // past the deadline, so a real failure summary wins whenever there is one.
     const asked = await Promise.race([
       ports.llm
         .text({ system: prompt.system, user: prompt.user }, {
           profile: 'bulk',
           timeoutMs: attemptMs,
-          signal: controller.signal,
+          deadlineAt,
+          // Planning is interactive and latency-bound, and on this machine the
+          // primary model intermittently needs >100s for it while a fallback
+          // answers in ~10s. Walking the chain made the operator wait for the
+          // slow one; racing returns the first real answer.
+          race: true,
         })
         .catch(() => null),
       new Promise<null>((resolve) => {
-        setTimeout(() => resolve(null), attemptMs + STUCK_GRACE_MS).unref?.();
+        const waitMs = Math.max(0, deadlineAt - Date.now()) + STUCK_GRACE_MS;
+        setTimeout(() => resolve(null), waitMs).unref?.();
       }),
     ]);
 
@@ -331,9 +343,6 @@ export async function planScan(ports: PlanPorts): Promise<DiscoveryPlan> {
 
   scanLog(`plan fallback: model plan unavailable (timeout or invalid output)`);
   return fallbackPlan(random, directions);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 /** Dedupe + angle validation; `null` means "not usable, fall back". */

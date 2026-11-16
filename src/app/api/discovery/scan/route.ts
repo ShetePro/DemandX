@@ -39,11 +39,23 @@ type Phase = 'plan' | 'search' | 'filter' | 'model';
  * phase takes a slice of what is left, so no combination of a slow planner, a
  * slow search port and a slow model can stretch the round past it.
  *
- * Three minutes covers the observed healthy round (141s: 30s plan, 25s search,
- * 81s model) with room for one replan, while a stuck provider is reported at
- * 180s instead of running until the HTTP timeout.
+ * Sized from measurements, not guesses: on a reasoning model the plan takes
+ * 36–71s (1.7k–3.4k output tokens), search ~25s, and the model phase 60–80s.
+ * A 180s round could not fit a plan that actually answered — which is exactly
+ * how a working model came to be reported as "timeout" while 测试连接 passed.
+ *
+ * The ceiling exists for the stuck case, not the healthy one: with the chain
+ * splitting the deadline across providers, a dead provider is reported at this
+ * point instead of hanging.
  */
-const SCAN_BUDGET_MS = 180_000;
+const SCAN_BUDGET_MS = 300_000;
+
+/**
+ * Share of what is left that a planning attempt may take. Planning is the phase
+ * that needs the most room; search and the model phase are bounded by their own
+ * smaller shares of the remainder.
+ */
+const PLAN_SHARE = 0.45;
 
 /** One replan is enough, and only for a cause a new round can actually fix. */
 const MAX_ATTEMPTS = 2;
@@ -149,7 +161,7 @@ export async function POST(request: Request): Promise<Response> {
             trends: trendItems,
             trendsAvailable: trends.ok,
             directions: parsed.data.directions ?? [],
-            budgetMs: budget.slice(Date.now(), { share: 0.25, ceilingMs: PLAN_TIMEOUT_MS }),
+            budgetMs: budget.slice(Date.now(), { share: PLAN_SHARE, ceilingMs: PLAN_TIMEOUT_MS }),
             onModelFailure: (failure) => {
               failureBox.current = failure;
             },

@@ -38,7 +38,12 @@ export const opportunitySchema = z.object({
 });
 
 export const discoverySchema = z.object({
-  opportunities: z.array(opportunitySchema).min(1).max(8),
+  /**
+   * Zero is a valid answer: the model read the snippets and found nothing worth
+   * shipping. Rejecting it at the schema level turned "no ideas this round" into
+   * "your JSON is broken", which sent operators to swap a working model.
+   */
+  opportunities: z.array(opportunitySchema).max(8),
 });
 
 export type Opportunity = z.infer<typeof opportunitySchema>;

@@ -224,6 +224,7 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
     signal: AbortSignal,
     timeoutMs: number,
     maxItems?: number,
+    race?: boolean,
   ) {
     try {
       // Text rather than `structured`: several OpenAI-compatible providers
@@ -234,12 +235,27 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
         timeoutMs,
         signal,
         ...(maxItems === undefined ? {} : { maxItems }),
+        ...(race === true ? { race: true } : {}),
       });
       if (!result.ok) return result;
       const parsed = parseJsonObject(result.value.text);
-      const decoded = parsed === null ? null : discoverySchema.safeParse(parsed);
-      if (decoded === null || !decoded.success) {
+      if (parsed === null) {
         return { ok: false as const, code: 'bad_output', message: '模型输出不是合法 JSON' };
+      }
+      const decoded = discoverySchema.safeParse(parsed);
+      if (!decoded.success) {
+        // Valid JSON that misses the contract is a different fix: the model
+        // answered but ignored required fields (audience / signal / mvp …), so
+        // say which ones instead of reporting "not JSON".
+        const missing = decoded.error.issues
+          .slice(0, 3)
+          .map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`)
+          .join('；');
+        return {
+          ok: false as const,
+          code: 'bad_output',
+          message: `模型输出的 JSON 缺少必需字段（${missing}）`,
+        };
       }
       return {
         ok: true as const,
@@ -257,6 +273,21 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
   // One request for 3–5 ideas forces a slow model to reason about diversity
   // and four sets of evidence at once; per-angle requests are smaller and a
   // single timeout no longer discards the whole round.
+  /**
+   * Why the last model call was unusable, so the failure message can name it.
+   * "No answer" and "answered with garbage" need different advice: one is a
+   * provider problem, the other a prompt/model-fit problem.
+   */
+  let lastModelFailure: { code: string; message: string } | null = null;
+
+  function remember(outcome: { ok: true } | { ok: false; code: string; message: string } | null): void {
+    if (outcome === null) {
+      lastModelFailure = { code: 'LLM_TIMEOUT', message: '请求没有返回（超时或被中断）' };
+      return;
+    }
+    if (!outcome.ok) lastModelFailure = { code: outcome.code, message: outcome.message };
+  }
+
   async function askAngles(
     anglesToAsk: readonly string[],
   ): Promise<{ ideas: Opportunity[]; model: string } | null> {
@@ -279,10 +310,14 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
           buildPrompt(sources, [angle], priorIdeas, undefined, angle),
           controller.signal,
           perAngle,
-          // One model per angle: chaining to the second model doubles the wait
-          // and the provider may be usage-limited anyway.
-          1,
+          // Every callable model starts at once and the first usable answer
+          // wins: on this machine the primary intermittently needs >100s while a
+          // fallback answers in ~10s, and walking the chain made the operator
+          // wait for the slow one every time.
+          undefined,
+          true,
         );
+        remember(result);
         if (result !== null && result.ok) {
           succeeded = true;
           models.add(result.value.used.modelId);
@@ -314,7 +349,7 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
     });
     try {
       return await Promise.race([
-        askOnce(prompt, controller.signal, Math.max(MIN_MODEL_SLICE_MS, runMs - 5_000)),
+        askOnce(prompt, controller.signal, Math.max(MIN_MODEL_SLICE_MS, runMs - 5_000), undefined, true),
         timedOut,
       ]);
     } finally {
@@ -335,30 +370,42 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
     });
 
   const partial = { sources, providers: [...providers] };
+
+  /**
+   * One message for "the model phase produced nothing", naming the real cause:
+   * an unusable answer and an unanswered request point at different fixes, and
+   * reporting both as 超时 sent operators to swap a model that was answering.
+   */
+  function modelPhaseFailure(payload: { sources: DiscoverySource[]; providers: string[] }): DiscoveryOutcome {
+    const failure = lastModelFailure;
+    const detail =
+      failure === null
+        ? '请求超时，本轮预算内没有 provider 返回结果'
+        : `${failure.message}`;
+    return {
+      ok: false,
+      code: 'LLM_UNAVAILABLE',
+      message:
+        failure !== null && failure.code === 'bad_output'
+          ? `模型返回的内容无法使用：${detail}。模型能连通但不遵守输出格式，建议在 /settings/llm 换一个更强的模型（已采集的片段保留在下方）。`
+          : `模型阶段没有拿到可用结果：${detail}。请到 /settings/llm 换一个更快的模型后重试（已采集的片段保留在下方）。`,
+      partial: payload,
+    };
+  }
   let modelLabel: string;
   let rawIdeas: Opportunity[];
 
   if (angles.length >= 2) {
     const run = await askAngles(angles);
     if (run === null) {
-      return {
-        ok: false,
-        code: 'LLM_UNAVAILABLE',
-        message: '模型响应超时，请重试（本次扫描未完成）。',
-        partial,
-      };
+      return modelPhaseFailure(partial);
     }
     modelLabel = run.model;
     rawIdeas = run.ideas;
   } else {
     const asked = await askModel(buildPrompt(sources, angles, priorIdeas));
     if (asked === null) {
-      return {
-        ok: false,
-        code: 'LLM_UNAVAILABLE',
-        message: '模型响应超时，请重试（本次扫描未完成）。',
-        partial,
-      };
+      return modelPhaseFailure(partial);
     }
     if (!asked.ok) {
       return {
@@ -370,6 +417,20 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
     }
     modelLabel = asked.value.used.modelId;
     rawIdeas = asked.value.data.opportunities;
+  }
+
+  // Zero ideas is a verdict, not a parse failure: say so before the gate
+  // counters below (which would read as "0 mismatches", i.e. success).
+  if (rawIdeas.length === 0) {
+    scanLog(`model=${modelLabel} returned=0 (model reported no opportunities)`);
+    return {
+      ok: false,
+      code: 'INVALID_OUTPUT',
+      message:
+        `模型读完了 ${sources.length} 条片段，但没有给出任何方向（opportunities 为空）。` +
+        '这通常是模型对该格式把握不足或片段里确实没有可验证的商业线索：可在 /settings/llm 换一个更强的模型，或指定一个更具体的扫描方向后重试（已采集的片段保留在下方）。',
+      partial,
+    };
   }
 
   let checked = check(rawIdeas);

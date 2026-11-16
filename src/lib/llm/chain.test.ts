@@ -63,6 +63,90 @@ function makePort(chain: ChainItem[], keys: Record<number, string | null> = {}) 
 }
 
 describe('createLlmPort · text', () => {
+  it('returns the first answer when racing, without waiting for a slow item', async () => {
+    // A slow primary must not hold the caller hostage while a fallback is ready.
+    const slow = new Promise<Response>((_resolve, reject) => {
+      setTimeout(() => {
+        const error = new Error('aborted');
+        error.name = 'AbortError';
+        reject(error);
+      }, 5_000);
+    });
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.startsWith('https://a.example')) return slow;
+      return answer('fast');
+    });
+
+    const started = Date.now();
+    const result = await makePort([A, B]).text(PROMPT, { profile: 'bulk', race: true });
+    const elapsed = Date.now() - started;
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.text).toBe('fast');
+    expect(result.value.used.providerName).toBe('B');
+    // Far below the slow item's 5s: the race resolved on the fast answer.
+    expect(elapsed).toBeLessThan(2_000);
+  });
+
+  it('reports every item in chain order when a race finds no answer', async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.startsWith('https://a.example')) return new Response(null, { status: 500 });
+      return new Response(null, { status: 429 });
+    });
+
+    const result = await makePort([A, B]).text(PROMPT, { profile: 'bulk', race: true });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    // Order comes from the chain, not from which request failed first.
+    expect(result.message.indexOf('A#a-model')).toBeLessThan(result.message.indexOf('B#b-model'));
+  });
+
+  it('keeps trying the chain after one item times out', async () => {
+    // The regression: a caller-supplied deadline aborted the *whole* chain, so
+    // the first slow model hid every fallback behind it — the error listed one
+    // provider even though four were configured.
+    const hanging = new Promise<Response>((_resolve, reject) => {
+      setTimeout(() => {
+        const error = new Error('aborted');
+        error.name = 'AbortError';
+        reject(error);
+      }, 20);
+    });
+    fetchMock.mockResolvedValueOnce(hanging).mockResolvedValueOnce(answer('from-b'));
+
+    const result = await makePort([A, B]).text(PROMPT, {
+      profile: 'bulk',
+      timeoutMs: 10,
+      signal: AbortSignal.timeout(5_000),
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.used.providerName).toBe('B');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops the chain when the caller aborts it outright', async () => {
+    const controller = new AbortController();
+    fetchMock.mockImplementation(async () => {
+      controller.abort();
+      const error = new Error('aborted');
+      error.name = 'AbortError';
+      throw error;
+    });
+
+    const result = await makePort([A, B]).text(PROMPT, {
+      profile: 'bulk',
+      signal: controller.signal,
+    });
+
+    expect(result.ok).toBe(false);
+    // One request only: a cancelled scan must not keep calling providers.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('falls back to the next provider when the first answers 429', async () => {
     fetchMock
       .mockResolvedValueOnce(new Response(null, { status: 429 }))

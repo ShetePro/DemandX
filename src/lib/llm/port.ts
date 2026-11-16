@@ -20,6 +20,20 @@ export type CallOptions = {
   timeoutMs?: number;
   /** Aborting cancels the in-flight provider request and stops the chain. */
   signal?: AbortSignal;
+  /**
+   * Epoch ms by which this call must be finished. The chain splits what is left
+   * evenly across the items it has not tried yet, so a slow first model still
+   * leaves room for its fallbacks — unlike `signal`, which cancels everything.
+   */
+  deadlineAt?: number;
+  /**
+   * Race the chain instead of walking it: every item starts at once and the
+   * first usable answer wins. For interactive, latency-bound calls (the radar
+   * plan) this is the difference between "three dead providers each burn a
+   * slice" and "whichever provider is healthy answers now". Failures are still
+   * reported per item when nothing works.
+   */
+  race?: boolean;
   /** Stop after this many chain items (per-angle calls use one model only). */
   maxItems?: number;
   /**

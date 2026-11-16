@@ -237,6 +237,101 @@ describe('findOpportunities', () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
+  it('names an unparseable answer instead of calling it a timeout', async () => {
+    // A model that answers with prose is a model-fit problem, not a dead
+    // provider: the two need different advice, and reporting both as 超时 sent
+    // operators to swap a model that was in fact answering.
+    const result = await findOpportunities({
+      searchPorts: [port('ddg', [hit(1), hit(2), hit(3), hit(4), hit(5)])],
+      queries: ['库存 同步', '库存 卖家', '库存 超卖'],
+      plan: {
+        angles: ['库存与订单', '对账与收款'],
+        queries: [{ query: '库存 同步', angle: '库存与订单', language: 'zh' }],
+        rationale: 'test',
+        strategy: 'planned',
+      },
+      llm: {
+        structured: () => new Promise(() => undefined),
+        text: async () => ({
+          ok: true as const,
+          value: { text: '抱歉，我无法完成', used: { modelId: 'm' }, usage: { in: 1, out: 1 } },
+        }),
+      } as unknown as LlmPort,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('LLM_UNAVAILABLE');
+    expect(result.message).toContain('无法使用');
+    expect(result.message).toContain('不是合法 JSON');
+    expect(result.message).toContain('/settings/llm');
+  });
+
+  it('names the schema fields a valid-but-wrong JSON answer was missing', async () => {
+    const result = await findOpportunities({
+      searchPorts: [port('ddg', [hit(1), hit(2), hit(3), hit(4), hit(5)])],
+      queries: ['库存 同步', '库存 卖家', '库存 超卖'],
+      plan: {
+        angles: ['库存与订单', '对账与收款'],
+        queries: [{ query: '库存 同步', angle: '库存与订单', language: 'zh' }],
+        rationale: 'test',
+        strategy: 'planned',
+      },
+      llm: {
+        structured: () => new Promise(() => undefined),
+        // Parseable JSON that ignores the contract: the model answered, so the
+        // fix is a stronger model, and the message should say what was missing.
+        text: async () => ({
+          ok: true as const,
+          value: {
+            text: JSON.stringify({ opportunities: [{ title: '只有标题' }] }),
+            used: { modelId: 'm' },
+            usage: { in: 1, out: 1 },
+          },
+        }),
+      } as unknown as LlmPort,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain('缺少必需字段');
+    expect(result.message).toContain('problem');
+  });
+
+  it('treats an empty opportunities list as "no ideas", not a broken answer', async () => {
+    // `{ "opportunities": [] }` is valid JSON and a legitimate answer: the model
+    // read the snippets and found nothing worth shipping. The schema's `min(1)`
+    // used to turn it into "缺少必需字段", which sent operators to swap a model
+    // that had answered correctly.
+    const result = await findOpportunities({
+      searchPorts: [port('ddg', [hit(1), hit(2), hit(3), hit(4), hit(5)])],
+      queries: ['库存 同步', '库存 卖家', '库存 超卖'],
+      plan: {
+        angles: ['库存与订单', '对账与收款'],
+        queries: [{ query: '库存 同步', angle: '库存与订单', language: 'zh' }],
+        rationale: 'test',
+        strategy: 'planned',
+      },
+      llm: {
+        structured: () => new Promise(() => undefined),
+        text: async () => ({
+          ok: true as const,
+          value: {
+            text: JSON.stringify({ opportunities: [] }),
+            used: { modelId: 'm' },
+            usage: { in: 1, out: 1 },
+          },
+        }),
+      } as unknown as LlmPort,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain('没有给出任何方向');
+    expect(result.message).not.toContain('缺少必需字段');
+    expect(result.message).toContain('/settings/llm');
+  });
+
   it('stops asking for model output once the scan budget is gone', async () => {
     // Search may still run, but no time is left to *start* a model call: the
     // scan must report that instead of beginning one it cannot finish.

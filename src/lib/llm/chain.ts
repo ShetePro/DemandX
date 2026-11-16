@@ -262,17 +262,96 @@ export function createLlmPort(deps: LlmPortDeps): LlmPort {
     return profiles;
   }
 
+  /**
+   * Per-item timeout: the caller's own ceiling, capped by an even share of
+   * whatever the caller's deadline still allows. Splitting the deadline rather
+   * than aborting on it is what keeps a slow first model from hiding every
+   * fallback behind it.
+   */
+  function timeoutFor(options: CallOptions, itemsLeft: number): number | undefined {
+    const ceiling = options.timeoutMs;
+    if (options.deadlineAt === undefined) return ceiling;
+    const left = Math.max(0, options.deadlineAt - now());
+    const share = Math.floor(left / Math.max(1, itemsLeft));
+    if (ceiling === undefined) return share;
+    return Math.min(ceiling, share);
+  }
+
   return {
     async text(prompt: Prompt, options: CallOptions) {
       const failures: Failure[] = [];
       const profiles = profilesOf(options);
+
+      // Race mode: start every callable item at once and return the first
+      // usable answer. A dead or slow provider then costs only its own request
+      // (aborted at its own timeout) instead of consuming the budget the healthy
+      // provider needed. Ordered walking is still the default: it spends fewer
+      // requests and keeps one provider as the primary.
+      if (options.race === true) {
+        const entries: { item: ChainItem; timeoutMs: number | undefined }[] = [];
+        for (const profile of profiles) {
+          const chain = await deps.loadChain(profile);
+          if (!chain.ok) return chain;
+          chain.value.forEach((item, index) => {
+            if (options.maxItems !== undefined && entries.length >= options.maxItems) return;
+            if (cooling(item)) return;
+            entries.push({ item, timeoutMs: timeoutFor(options, chain.value.length - index) });
+          });
+        }
+        if (entries.length === 0) return exhausted(profiles.join('→'), failures);
+
+        return await new Promise<Result<{ text: string; used: ChainItem; usage: Usage }>>(
+          (resolve) => {
+            let settled = false;
+            let remaining = entries.length;
+            // Results are reported in chain order, never completion order, so a
+            // race does not make the failure message depend on network jitter.
+            const outcomes: (Attempt | undefined)[] = new Array(entries.length);
+
+            entries.forEach(({ item, timeoutMs }, position) => {
+              void attempt(item, prompt, false, undefined, timeoutMs, options.signal, options.maxOutputTokens)
+                .then((outcome) => {
+                  outcomes[position] = outcome;
+                  if (settled) return;
+                  if (outcome.ok) {
+                    settled = true;
+                    deps.recordUsage?.(item, outcome.usage);
+                    resolve(ok({ text: outcome.text, used: item, usage: outcome.usage }));
+                    return;
+                  }
+                  remaining -= 1;
+                  if (remaining > 0) return;
+                  // Nothing answered: report every provider in chain order.
+                  settled = true;
+                  entries.forEach((entry, index) => {
+                    const failed = outcomes[index];
+                    if (failed === undefined || failed.ok) return;
+                    failures.push({
+                      item: entry.item,
+                      code: failed.code,
+                      ...(failed.detail === undefined ? {} : { detail: failed.detail }),
+                    });
+                  });
+                  resolve(exhausted(profiles.join('→'), failures));
+                })
+                .catch(() => {
+                  if (settled) return;
+                  remaining -= 1;
+                  if (remaining > 0) return;
+                  settled = true;
+                  resolve(exhausted(profiles.join('→'), failures));
+                });
+            });
+          },
+        );
+      }
 
       let itemCount = 0;
       chainLoop: for (const profile of profiles) {
         const chain = await deps.loadChain(profile);
         if (!chain.ok) return chain;
 
-        for (const item of chain.value) {
+        for (const [index, item] of chain.value.entries()) {
           if (options.maxItems !== undefined && itemCount >= options.maxItems) break chainLoop;
           itemCount += 1;
           if (options.signal?.aborted) break;
@@ -286,7 +365,7 @@ export function createLlmPort(deps: LlmPortDeps): LlmPort {
             prompt,
             false,
             undefined,
-            options.timeoutMs,
+            timeoutFor(options, chain.value.length - index),
             options.signal,
             options.maxOutputTokens,
           );
