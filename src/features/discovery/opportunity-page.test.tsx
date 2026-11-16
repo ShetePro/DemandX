@@ -78,6 +78,21 @@ beforeEach(() => {
 });
 
 describe('OpportunityPage', () => {
+  it('still scans when React remounts the page immediately (StrictMode)', async () => {
+    // The regression: the first mount wrote the dedupe key and started a scan;
+    // StrictMode tore it down and remounted within milliseconds, the second
+    // mount saw its own key and returned — leaving "正在扫描" on screen forever
+    // with no request in flight.
+    const find = vi.fn(async () => ({ ok: true as const, value: RESULT }));
+
+    const first = render(<OpportunityPage find={find} start={vi.fn()} />);
+    first.unmount();
+    render(<OpportunityPage find={find} start={vi.fn()} />);
+
+    await waitFor(() => expect(find).toHaveBeenCalled());
+    expect(await screen.findAllByText('跨境库存同步')).not.toHaveLength(0);
+  });
+
   it('scans on mount, then shows timings, provenance and opportunities', async () => {
     const pending = deferred<{ ok: true; value: DiscoveryResult }>();
     const find = vi.fn(() => pending.promise);

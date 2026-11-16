@@ -81,6 +81,13 @@ export interface OpportunityPageProps {
 const AUTO_SCAN_KEY = 'demandx.radar.autoScanAt';
 const AUTO_SCAN_DEDUPE_MS = 10_000;
 
+/**
+ * StrictMode's remount pair arrives within a few milliseconds. A second visit
+ * is minutes away, so a window narrower than any human navigation separates
+ * "same mount, torn down and re-run" from "the operator came back".
+ */
+const STRICT_MODE_REMOUNT_MS = 250;
+
 export function OpportunityPage({
   find = streamDiscoveryScan,
   start = startDiscoveredResearchAction,
@@ -150,11 +157,20 @@ export function OpportunityPage({
   // One scan per visit, started on the next tick: the route itself is the
   // action, and deferring keeps the mount render free of a state write.
   useEffect(() => {
-    // Two mounts milliseconds apart (React StrictMode) must not send two
-    // scans: the second would get SCAN_BUSY and hide the running one.
+    // The dedupe key belongs to the scan that actually ran, not to the mount
+    // that was cancelled: StrictMode tears down the first mount before its
+    // timer fires, so a key written at mount time would suppress the only real
+    // scan and leave the spinner up forever. So:
+    //   - a live scan this page started          -> keep it, do nothing
+    //   - a remount microseconds after a cleanup -> scan (the first never ran)
+    //   - a genuine second visit                  -> keep the 10s guard
+    if (scanInFlight.current) return;
+
     try {
       const last = Number(sessionStorage.getItem(AUTO_SCAN_KEY) ?? 0);
-      if (Date.now() - last < AUTO_SCAN_DEDUPE_MS) return;
+      const since = Date.now() - last;
+      const remount = since >= 0 && since < STRICT_MODE_REMOUNT_MS;
+      if (!remount && since < AUTO_SCAN_DEDUPE_MS) return;
       sessionStorage.setItem(AUTO_SCAN_KEY, String(Date.now()));
     } catch {
       // Private mode: fall through and scan once.
