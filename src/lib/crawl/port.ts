@@ -45,7 +45,17 @@ export type CrawlResult =
   | { status: 'skipped'; reason: SkipReason; url: string }
   | { status: 'error'; code: CrawlErrorCode; url: string };
 
+/** Per-call knobs. A tier may ignore them; the composite forwards them. */
+export interface CrawlCallOptions {
+  /**
+   * How long the browser tier may keep a headed window open for the operator to
+   * finish a captcha or log in. The caller caps it by the run deadline so a
+   * pending human cannot outlive the run.
+   */
+  humanWaitMs?: number;
+}
+
 /** The port every tier implements; the pipeline only depends on this. */
 export interface CrawlPort {
-  crawl(url: string): Promise<CrawlResult>;
+  crawl(url: string, options?: CrawlCallOptions): Promise<CrawlResult>;
 }

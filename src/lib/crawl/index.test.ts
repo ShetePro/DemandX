@@ -100,7 +100,9 @@ describe('createCrawler', () => {
     expect(launch).toHaveBeenCalledTimes(1);
   });
 
-  it('does not retry a captcha wall in the browser', async () => {
+  it('does not retry a captcha wall in the browser on an ordinary site', async () => {
+    // A second automated fetch is how a domain gets banned; only a headed
+    // profile window a person can clear is worth one.
     const { launch } = browserHarness(article);
     const crawler = createCrawler({
       strategy: 'auto',
@@ -108,12 +110,24 @@ describe('createCrawler', () => {
       browser: { profileDir: '/tmp/demandx/profile', launch },
     });
 
-    await expect(crawler.crawl(PAGE_URL)).resolves.toEqual({
+    await expect(crawler.crawl('https://example.com/post')).resolves.toEqual({
       status: 'needs_human',
       reason: 'captcha',
-      url: PAGE_URL,
+      url: 'https://example.com/post',
     });
     expect(launch).not.toHaveBeenCalled();
+  });
+
+  it('escalates a captcha on a logged-in platform so the window can be used', async () => {
+    const { launch } = browserHarness(article);
+    const crawler = createCrawler({
+      strategy: 'auto',
+      static: { fetchImpl: htmlFetch(CAPTCHA_WALL) },
+      browser: { profileDir: '/tmp/demandx/profile', launch, challengeWaitMs: 0 },
+    });
+
+    await expect(crawler.crawl(PAGE_URL)).resolves.toMatchObject({ status: 'ok' });
+    expect(launch).toHaveBeenCalledTimes(1);
   });
 
   it('returns the static tier result when no browser is configured', async () => {

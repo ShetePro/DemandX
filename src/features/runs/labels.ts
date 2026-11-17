@@ -20,6 +20,7 @@ export function sourceReasonLabel(reason: string | null): string {
 }
 
 export const SOURCE_EVENT_TYPE_LABEL: Readonly<Record<string, string>> = {
+  'source.awaiting_human': '等待你验证',
   'source.needs_human': '待人工',
   'source.failed': '采集失败',
   'source.skipped': '策略跳过',

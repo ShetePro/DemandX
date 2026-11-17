@@ -11,6 +11,9 @@ import type { Page } from '@playwright/test';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
+import { detectChallenge } from '@/lib/crawl/challenge';
+import { waitForHumanClearance } from '@/lib/crawl/human-wait';
+import { defaultChallengeWaitMs } from '@/lib/crawl/playwright';
 import { isProfileLocked, type CrawlPlatform } from '@/lib/crawl/platform-profile';
 import { platformProfileDir } from '@/lib/crawl/session-status';
 import { applyStealth, humanizeSocialPage } from '@/lib/crawl/stealth';
@@ -276,6 +279,37 @@ export function createSocialSearch(platform: CrawlPlatform): SearchPort {
         socialLog(platform, `loaded url="${finalUrl}" title="${title.slice(0, 80)}"`);
         await humanizeSocialPage(page);
 
+        // The window is in front of the operator: if the platform asked for a
+        // captcha (or a login it no longer has), tell the caller, keep the
+        // window open for a bounded time and let them finish it there. Code
+        // never solves anything — it only notices the wall is gone.
+        const initialHtml = await page.content();
+        const wall = detectChallenge(initialHtml, finalUrl);
+        if (wall !== null) {
+          // Blocked pages cannot be fixed from the window; report and stop.
+          if (wall === 'blocked') {
+            socialLog(platform, '被站点拦截，本轮跳过该平台');
+            opts.onIssue?.({ provider: platform, platform, reason: 'blocked' });
+            return [];
+          }
+          socialLog(platform, `挑战页（${wall}）：窗口保持打开，等待你在窗口内完成`);
+          const cleared = await waitForHumanClearance(wall, {
+            snapshot: () => page!.content(),
+            currentUrl: () => page!.url(),
+            timeoutMs: Math.min(defaultChallengeWaitMs(), 90_000),
+          });
+          if (cleared.reason !== null) {
+            socialLog(platform, `挑战未完成（${cleared.reason}），本轮跳过该平台`);
+            opts.onIssue?.({ provider: platform, platform, reason: cleared.reason });
+            return [];
+          }
+          // Cleared: the results are usually one hydration behind the wall.
+          await page
+            .waitForSelector(target.itemSelector, { timeout: 10_000 })
+            .catch(() => undefined);
+          await humanizeSocialPage(page);
+        }
+
         const raw = await page.evaluate(
           (selectors: { itemSelector: string; linkSelector: string; textSelector: string | null }) => {
             const items = [...document.querySelectorAll(selectors.itemSelector)];
@@ -323,6 +357,11 @@ export function createSocialSearch(platform: CrawlPlatform): SearchPort {
             .evaluate(() => document.body.innerText.replace(/\s+/g, ' ').slice(0, 400))
             .catch(() => '');
           const reason = emptyResultReason(finalUrl, body);
+          opts.onIssue?.({
+            provider: platform,
+            platform,
+            reason: reason === 'login' ? 'login' : 'selector',
+          });
           socialLog(
             platform,
             reason === 'login'

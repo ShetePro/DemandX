@@ -140,6 +140,12 @@ export interface DiscoveryResult {
   socialQueries: { platform: string; query: string }[];
   /** Providers that answered at least one query, for the UI's status line. */
   providers: string[];
+  /**
+   * Logged-in platforms that returned nothing for a fixable reason (expired
+   * session, captcha, changed DOM). Empty means every platform either answered
+   * or was never searched.
+   */
+  socialIssues: { platform: string; reason: 'login' | 'captcha' | 'blocked' | 'selector' }[];
   /** Wall-clock time of the whole scan, search included. */
   elapsedMs: number;
   /** Model that wrote the analysis, so a slow scan can be explained later. */

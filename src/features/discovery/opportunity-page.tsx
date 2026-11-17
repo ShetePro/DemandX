@@ -35,6 +35,14 @@ const STEP_LABELS = [
   '模型筛选可落地的方向',
 ] as const;
 
+/** What the operator has to do, per platform issue reason. */
+const SOCIAL_ISSUE_HINT: Readonly<Record<string, string>> = {
+  login: '登录已过期，运行 pnpm crawl:login %s 后重试',
+  captcha: '出现验证码且在窗口内未完成验证，处理后再重试',
+  blocked: '站点拒绝访问，本轮跳过',
+  selector: '页面结构变了，需要更新检索选择器',
+};
+
 const SOCIAL_LABELS: Readonly<Record<string, string>> = {
   zhihu: '知乎',
   xiaohongshu: '小红书',
@@ -520,6 +528,23 @@ function Results({
           ))}
         </div>
         <p className="text-[12px] leading-5 text-muted">{result.rationale}</p>
+
+        {result.socialIssues.length > 0 ? (
+          <ul
+            role="status"
+            className="flex flex-col gap-1 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[11.5px] text-fg"
+          >
+            {result.socialIssues.map((issue) => (
+              <li key={`${issue.platform}-${issue.reason}`}>
+                {SOCIAL_LABELS[issue.platform] ?? issue.platform}：
+                {(SOCIAL_ISSUE_HINT[issue.reason] ?? '本轮没有取到结果').replace(
+                  '%s',
+                  issue.platform,
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : null}
 
         {result.queries.length > 0 ? (
           <details className="rounded-lg border border-border/60 px-3 py-2 text-[11px] text-muted">

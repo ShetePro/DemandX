@@ -1,9 +1,10 @@
-import type { CrawlPort, CrawlResult } from './port';
+import type { CrawlCallOptions, CrawlPort, CrawlResult } from './port';
 import {
   createPlaywrightCrawler,
   type PlaywrightCrawler,
   type PlaywrightCrawlerOptions,
 } from './playwright';
+import { platformForUrl } from './platform-profile';
 import type { RobotsCache } from './robots';
 import { createStaticCrawler, type StaticCrawlerOptions } from './static';
 
@@ -31,9 +32,11 @@ export interface Crawler extends CrawlPort {
 
 /**
  * Composite crawler: robots first, then the configured tiers. A tier-1 login
- * wall or an unextractable page (a JS app) escalates to the logged-in browser;
- * captchas and blocks do not, because retrying them is what gets a domain
- * banned. `needs_human` is terminal — it is queued, never re-fetched here.
+ * wall or an unextractable page (a JS app) escalates to the logged-in browser.
+ * A captcha escalates only on a logged-in platform, where the window it opens is
+ * one a person can clear; on the open web it is reported, because a second
+ * automated fetch is how a domain gets banned. `needs_human` is otherwise
+ * terminal — it is queued, never re-fetched here.
  */
 export function createCrawler(options: CreateCrawlerOptions): Crawler {
   if (options.strategy === 'browser' && options.browser === undefined) {
@@ -50,7 +53,7 @@ export function createCrawler(options: CreateCrawlerOptions): Crawler {
   }
 
   return {
-    async crawl(url: string): Promise<CrawlResult> {
+    async crawl(url: string, call: CrawlCallOptions = {}): Promise<CrawlResult> {
       if (options.robots !== undefined && !(await options.robots.canFetch(url))) {
         options.onRobotsSkip?.(url);
         // A policy skip is neither a failure nor a human task: the URL is simply
@@ -58,8 +61,8 @@ export function createCrawler(options: CreateCrawlerOptions): Crawler {
         return { status: 'skipped', reason: 'robots', url };
       }
 
-      if (options.strategy === 'static') return staticCrawler.crawl(url);
-      if (options.strategy === 'browser') return browser()!.crawl(url);
+      if (options.strategy === 'static') return staticCrawler.crawl(url, call);
+      if (options.strategy === 'browser') return browser()!.crawl(url, call);
 
       const first = await staticCrawler.crawl(url);
       if (first.status === 'ok') return first;
@@ -67,15 +70,19 @@ export function createCrawler(options: CreateCrawlerOptions): Crawler {
       const tier2 = browser();
       if (tier2 === null) return first;
 
-      // Only these two outcomes are worth another fetch: a login wall is exactly
-      // what the persistent session is for, and `NOT_HTML` usually means the page
-      // is client-rendered.
+      // Only these outcomes are worth another fetch: a login wall is exactly
+      // what the persistent session is for, and `NOT_HTML` usually means the
+      // page is client-rendered. A captcha escalates *only* on a logged-in
+      // platform, where the window that opens is one a person can clear; on the
+      // open web a second fetch is just how a domain gets banned.
       const escalates =
-        (first.status === 'needs_human' && first.reason === 'login') ||
+        (first.status === 'needs_human' &&
+          (first.reason === 'login' ||
+            (first.reason === 'captcha' && platformForUrl(url) !== null))) ||
         (first.status === 'error' && first.code === 'NOT_HTML');
       if (!escalates) return first;
 
-      return tier2.crawl(url);
+      return tier2.crawl(url, call);
     },
 
     async dispose(): Promise<void> {

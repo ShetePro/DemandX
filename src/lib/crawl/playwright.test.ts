@@ -189,13 +189,107 @@ describe('createPlaywrightCrawler', () => {
 
   it('reports a challenge page instead of its content', async () => {
     const { launch } = harness('<html><body><p>请先登录，登录后查看完整内容</p></body></html>');
-    const crawler = createPlaywrightCrawler({ profileDir: '/tmp/demandx/profile', launch });
+    // `challengeWaitMs: 0` is the no-wait path: a person is not expected to be
+    // sitting in front of this window, so the wall is reported immediately.
+    const crawler = createPlaywrightCrawler({
+      profileDir: '/tmp/demandx/profile',
+      launch,
+      challengeWaitMs: 0,
+    });
 
     await expect(crawler.crawl(PAGE_URL)).resolves.toEqual({
       status: 'needs_human',
       reason: 'login',
       url: PAGE_URL,
     });
+  });
+
+  it('keeps the window open and resumes after the operator clears a captcha', async () => {
+    // The page is a captcha on the first read and the article once a person has
+    // solved it in the headed window. Nothing is clicked or filled by the
+    // crawler — it only notices the wall is gone.
+    const wall = '<html><body><p>请完成人机验证，拖动滑块</p></body></html>';
+    const { launch, page } = harness(wall);
+    let reads = 0;
+    (page.content as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      reads += 1;
+      return reads <= 2 ? wall : article;
+    });
+    const onChallenge = vi.fn();
+    const crawler = createPlaywrightCrawler({
+      profileDir: '/tmp/demandx/profile',
+      launch,
+      challengeWaitMs: 5_000,
+      challengePollMs: 5,
+      onChallenge,
+    });
+
+    const result = await crawler.crawl(PAGE_URL);
+
+    expect(onChallenge).toHaveBeenCalledWith({
+      url: PAGE_URL,
+      platform: 'xiaohongshu',
+      reason: 'captcha',
+    });
+    expect(result.status).toBe('ok');
+    if (result.status !== 'ok') return;
+    expect(result.snapshot.text).toContain('我用 Node 写了一个小红书笔记采集脚本');
+  });
+
+  it('reads the page after a cleared challenge even though the wall served 403', async () => {
+    const wall = '<html><body><p>请完成人机验证，拖动滑块</p></body></html>';
+    const { launch, page } = harness(wall, 403);
+    let reads = 0;
+    (page.content as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      reads += 1;
+      return reads === 1 ? wall : article;
+    });
+    const crawler = createPlaywrightCrawler({
+      profileDir: '/tmp/demandx/profile',
+      launch,
+      challengeWaitMs: 5_000,
+      challengePollMs: 5,
+    });
+
+    const result = await crawler.crawl(PAGE_URL);
+
+    expect(result.status).toBe('ok');
+  });
+
+  it('reports the captcha when nobody clears it within the wait budget', async () => {
+    const wall = '<html><body><p>请完成人机验证，拖动滑块</p></body></html>';
+    const { launch } = harness(wall);
+    const onChallenge = vi.fn();
+    const crawler = createPlaywrightCrawler({
+      profileDir: '/tmp/demandx/profile',
+      launch,
+      challengeWaitMs: 30,
+      challengePollMs: 5,
+      onChallenge,
+    });
+
+    const result = await crawler.crawl(PAGE_URL);
+
+    expect(onChallenge).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ status: 'needs_human', reason: 'captcha', url: PAGE_URL });
+  });
+
+  it('never waits when the caller spent its human budget (deadline near)', async () => {
+    const wall = '<html><body><p>请完成人机验证，拖动滑块</p></body></html>';
+    const { launch } = harness(wall);
+    const onChallenge = vi.fn();
+    const crawler = createPlaywrightCrawler({
+      profileDir: '/tmp/demandx/profile',
+      launch,
+      challengeWaitMs: 60_000,
+      challengePollMs: 5,
+      onChallenge,
+    });
+
+    const result = await crawler.crawl(PAGE_URL, { humanWaitMs: 0 });
+
+    expect(onChallenge).not.toHaveBeenCalled();
+    expect(result).toEqual({ status: 'needs_human', reason: 'captcha', url: PAGE_URL });
   });
 
   it('maps a timeout from goto to TIMEOUT', async () => {

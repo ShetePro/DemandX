@@ -1,8 +1,9 @@
 import { detectChallenge } from './challenge';
 import { isTimeoutError } from './error';
 import { extractReadable } from './extract';
+import { waitForHumanClearance } from './human-wait';
 import { platformForUrl } from './platform-profile';
-import type { CrawlPort, CrawlResult } from './port';
+import type { CrawlCallOptions, CrawlPort, CrawlResult, HumanReason } from './port';
 import { applyStealth, domDigest, humanizeSocialPage } from './stealth';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -29,6 +30,21 @@ const DEFAULT_SETTLE_TIMEOUT_MS = 8_000;
 const DEFAULT_WAIT_FOR_SELECTOR = 'main, article, [role="main"]';
 
 /**
+ * How long a headed window stays open for the operator to clear a challenge.
+ *
+ * The window *is* the notification: a person sees a slider or a login form and
+ * can finish it in place. The default is two minutes — long enough to notice
+ * the window, short enough that a run does not sit idle; `0` disables waiting
+ * and restores the old "report and move on" behaviour.
+ */
+export function defaultChallengeWaitMs(): number {
+  const raw = process.env.CRAWL_CHALLENGE_WAIT_MS?.trim();
+  if (raw === undefined || raw === '') return 120_000;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 120_000;
+}
+
+/**
  * The slice of Playwright's API the crawler needs. Keeping it structural lets
  * tests inject a fake launcher — no browser is started in the unit suite.
  */
@@ -42,6 +58,8 @@ export interface BrowserPage {
   close(): Promise<void>;
   /** Optional so the unit fakes stay tiny; the real page always has it. */
   evaluate?: <T>(fn: () => T) => Promise<T>;
+  /** Current URL; absent in fakes, which fall back to the requested URL. */
+  url?: () => string;
   mouse?: { move(x: number, y: number, options?: { steps?: number }): Promise<void> };
 }
 
@@ -81,6 +99,18 @@ export interface PlaywrightCrawlerOptions {
   waitForSelector?: string;
   /** How long to wait for that element; a miss is recorded, not fatal. */
   settleTimeoutMs?: number;
+  /**
+   * Time a headed window stays open for a person to finish a captcha or log in.
+   * Only the browser tier, only headed; `0` never waits.
+   */
+  challengeWaitMs?: number;
+  /** How often that window is re-read while waiting. Injected in tests. */
+  challengePollMs?: number;
+  /**
+   * Called before that wait starts, so the caller can write an event the user
+   * sees. The crawler itself has no channel to a run.
+   */
+  onChallenge?: (info: { url: string; platform: string | null; reason: HumanReason }) => void;
 }
 
 /** Flags a normal Chrome window has; automation-only flags stay off. */
@@ -138,7 +168,9 @@ async function launchChromium(
 /**
  * Tier 2: persistent browser profiles, so a login performed once by a human
  * keeps working for later crawls. One context per profile directory is reused
- * for the crawler's lifetime; challenges are reported, never solved.
+ * for the crawler's lifetime. Challenges are never solved by code: a headed
+ * window is left open for the operator, and the crawl resumes once the wall is
+ * gone (see `waitForHumanClearance`).
  */
 export function createPlaywrightCrawler(options: PlaywrightCrawlerOptions): PlaywrightCrawler {
   const launch = options.launch ?? launchChromium;
@@ -146,6 +178,8 @@ export function createPlaywrightCrawler(options: PlaywrightCrawlerOptions): Play
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const waitForSelector = options.waitForSelector ?? DEFAULT_WAIT_FOR_SELECTOR;
   const settleTimeoutMs = options.settleTimeoutMs ?? DEFAULT_SETTLE_TIMEOUT_MS;
+  const challengeWaitMs = options.challengeWaitMs ?? defaultChallengeWaitMs();
+  const challengePollMs = options.challengePollMs ?? 2_000;
   const fixedProfile = options.profileDir;
   const profileFor = typeof fixedProfile === 'string' ? () => fixedProfile : fixedProfile;
 
@@ -171,7 +205,7 @@ export function createPlaywrightCrawler(options: PlaywrightCrawlerOptions): Play
   }
 
   return {
-    async crawl(url: string): Promise<CrawlResult> {
+    async crawl(url: string, call: CrawlCallOptions = {}): Promise<CrawlResult> {
       let page: BrowserPage | null = null;
       try {
         const social = platformForUrl(url) !== null;
@@ -206,14 +240,56 @@ export function createPlaywrightCrawler(options: PlaywrightCrawlerOptions): Play
           }
         }
 
-        const html = await page.content();
+        let html = await page.content();
 
         // A 403 from Cloudflare is still a challenge page, so classify the body
         // before the status code.
-        const challenge = detectChallenge(html, url);
-        if (challenge !== null) return { status: 'needs_human', reason: challenge, url };
+        let challenge = detectChallenge(html, url);
+        /** A cleared challenge leaves its 403 behind; the body is what matters. */
+        let clearedByHuman = false;
+        if (challenge !== null) {
+          // A headed window is already in front of the operator: leave it open
+          // and let them finish the captcha (or log in) instead of closing it
+          // and reporting a dead end. Only code-free waiting happens here — the
+          // page is never clicked, filled or solved by the crawler.
+          const waitBudget = call.humanWaitMs ?? challengeWaitMs;
+          const canWait = !sessionHeadless && waitBudget > 0 && challenge !== 'blocked';
+          if (!canWait) return { status: 'needs_human', reason: challenge, url };
 
-        if (response !== null && response.status() >= 400) {
+          options.onChallenge?.({ url, platform: platformForUrl(url), reason: challenge });
+          const cleared = await waitForHumanClearance(challenge, {
+            snapshot: () => page!.content(),
+            currentUrl: () => page!.url?.() ?? url,
+            timeoutMs: waitBudget,
+            intervalMs: challengePollMs,
+          });
+          if (cleared.reason !== null) return { status: 'needs_human', reason: cleared.reason, url };
+
+          // The wall is gone, but the page that replaced it may still be
+          // hydrating; give it a short settle window before reading.
+          try {
+            await page.waitForSelector(waitForSelector, {
+              timeout: Math.min(settleTimeoutMs, 3_000),
+            });
+            settled = true;
+          } catch {
+            settled = false;
+          }
+          if (social) {
+            try {
+              await humanizeSocialPage(page);
+              rendered = await domDigest(page);
+            } catch {
+              // Cosmetic: the readable extraction is still attempted.
+            }
+          }
+          html = await page.content();
+          challenge = detectChallenge(html, url);
+          if (challenge !== null) return { status: 'needs_human', reason: challenge, url };
+          clearedByHuman = true;
+        }
+
+        if (!clearedByHuman && response !== null && response.status() >= 400) {
           return { status: 'error', code: 'HTTP_ERROR', url };
         }
 

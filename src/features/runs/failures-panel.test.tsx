@@ -33,9 +33,10 @@ describe('FailuresPanel', () => {
     expect(screen.getByText(/pnpm crawl:login xiaohongshu/)).toBeTruthy();
   });
 
-  it('does not offer a login command for a non-login reason', () => {
+  it('tells the operator how to finish a captcha instead of offering a login', () => {
     render(<FailuresPanel summary={SUMMARY} items={[item({ reason: 'captcha' })]} />);
 
     expect(screen.queryByText(/pnpm crawl:login/)).toBeNull();
+    expect(screen.getByText(/CRAWL_CHALLENGE_WAIT_MS/)).toBeTruthy();
   });
 });

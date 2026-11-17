@@ -38,6 +38,7 @@ const RESULT: DiscoveryResult = {
   queries: ['跨境 库存 同步', 'invoice reconciliation spreadsheet'],
   socialQueries: [{ platform: 'zhihu', query: '跨境 库存' }],
   providers: ['ddg', 'bing'],
+  socialIssues: [],
   elapsedMs: 16_600,
   model: 'glm-5.3-flash',
   sources: [
@@ -132,6 +133,22 @@ describe('OpportunityPage', () => {
       }),
     );
     await waitFor(() => expect(router.push).toHaveBeenCalledWith('/threads/42'));
+  });
+
+  it('names the platform that could not be searched and what to do', async () => {
+    const result: DiscoveryResult = {
+      ...RESULT,
+      socialIssues: [
+        { platform: 'xiaohongshu', reason: 'login' },
+        { platform: 'douyin', reason: 'captcha' },
+      ],
+    };
+
+    render(<OpportunityPage find={async () => ({ ok: true, value: result })} start={vi.fn()} />);
+
+    expect(await screen.findByText(/小红书：登录已过期/)).toBeVisible();
+    expect(screen.getByText(/pnpm crawl:login xiaohongshu/)).toBeVisible();
+    expect(screen.getByText(/抖音：出现验证码/)).toBeVisible();
   });
 
   it('keeps earlier rounds and appends the next one under a skeleton', async () => {

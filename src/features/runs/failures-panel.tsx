@@ -74,6 +74,11 @@ export function FailuresPanel({ summary, items }: FailuresPanelProps) {
                   会话已过期：运行 pnpm crawl:login {item.platform} 登录后重新发起采集
                 </p>
               ) : null}
+              {item.reason === 'captcha' ? (
+                <p className="text-[11px] text-warning">
+                  验证码未在窗口内完成：在浏览器窗口处理后再重试，或调大 CRAWL_CHALLENGE_WAIT_MS
+                </p>
+              ) : null}
             </li>
           ))}
         </ul>

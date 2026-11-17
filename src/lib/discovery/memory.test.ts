@@ -41,6 +41,7 @@ const PLAN: DiscoveryPlan = {
 };
 
 const VALUE: DiscoveryValue = {
+  socialIssues: [],
   sources: [
     { url: 'https://example.com/a', title: 'A', snippet: 'a', platform: 'hn' },
     { url: 'https://example.com/b', title: 'B', snippet: 'b', platform: 'web' },

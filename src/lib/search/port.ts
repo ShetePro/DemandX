@@ -31,11 +31,26 @@ export interface SearchHit {
   publishedAt?: string;
 }
 
+/**
+ * Why a logged-in platform could not answer. The operator can act on `login`
+ * and `captcha`; `selector` is a code problem, not a session problem.
+ */
+export interface SearchIssue {
+  provider: string;
+  platform: Platform;
+  reason: 'login' | 'captcha' | 'blocked' | 'selector';
+}
+
 export interface SearchOptions {
   /** Upper bound on returned hits; adapters also pass it to the source. */
   limit: number;
   /** Only return hits newer than this many days, when the source supports it. */
   recencyDays?: number;
+  /**
+   * A platform that returns nothing for a fixable reason says why, so the scan
+   * can ask the operator to log in instead of reporting "0 results".
+   */
+  onIssue?: (issue: SearchIssue) => void;
 }
 
 /** The port every adapter implements; the pipeline only depends on this. */

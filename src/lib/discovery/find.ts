@@ -82,10 +82,18 @@ export type DiscoveryPorts = {
   now?: () => number;
 };
 
+/** A logged-in platform the scan could not use, and why. */
+export interface DiscoveryIssue {
+  platform: string;
+  reason: 'login' | 'captcha' | 'blocked' | 'selector';
+}
+
 /** The scan's own findings; the route adds memory and novelty metadata. */
 export interface DiscoveryValue {
   sources: DiscoverySource[];
   opportunities: Opportunity[];
+  /** Platforms that returned nothing for a fixable reason. */
+  socialIssues: DiscoveryIssue[];
   /** True when the returned ideas had to be shipped without a paid signal. */
   commercialGap: boolean;
   providers: string[];
@@ -128,6 +136,19 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
   // limiter already serialises calls per host, so this does not burst.
   const portCalls = new Map<string, number>();
   const portSeen = new Map<string, number>();
+  /**
+   * Why a platform answered with nothing. Collected across the parallel query
+   * loop and deduplicated, so the UI can say "小红书需要重新登录" instead of
+   * showing a scan with three empty platforms and no explanation.
+   */
+  const socialIssues: DiscoveryIssue[] = [];
+  const noteIssue = (issue: DiscoveryIssue): void => {
+    if (socialIssues.some((seen) => seen.platform === issue.platform && seen.reason === issue.reason)) {
+      return;
+    }
+    socialIssues.push(issue);
+    scanLog(`social issue: ${issue.platform} ${issue.reason}`);
+  };
   const searchClock = deps.now ?? Date.now;
   const perQuery = await Promise.all(
     queries.map(async (query) => {
@@ -155,7 +176,10 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
         if (port.maxQueries !== undefined && used >= port.maxQueries) continue;
         portCalls.set(port.id, used + 1);
         try {
-          const hits = await port.search(query, { limit: DISCOVERY_HITS_PER_QUERY });
+          const hits = await port.search(query, {
+            limit: DISCOVERY_HITS_PER_QUERY,
+            onIssue: (issue) => noteIssue({ platform: issue.platform, reason: issue.reason }),
+          });
           if (hits.length === 0) continue;
           answered.push({
             provider: port.id,
@@ -506,6 +530,7 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
     value: {
       sources,
       opportunities,
+      socialIssues,
       commercialGap,
       providers: [...providers],
       elapsedMs: Date.now() - startedAt,

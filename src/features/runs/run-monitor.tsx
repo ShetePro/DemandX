@@ -1,6 +1,7 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import { toast } from 'sonner';
 
 import { useRunStream } from '@/lib/hooks/use-run-stream';
 import type { RunEvent } from '@/lib/runs/event-reducer';
@@ -16,6 +17,13 @@ const SOURCE_EVENT_TYPES: Readonly<Record<string, true>> = {
   'source.needs_human': true,
   'source.failed': true,
   'source.skipped': true,
+};
+
+/** What the operator has to do for each pending challenge, in their words. */
+const AWAITING_HUMAN_HINT: Readonly<Record<string, string>> = {
+  captcha: '请在浏览器窗口完成验证（不会自动破解），完成后采集自动继续',
+  login: '请在浏览器窗口完成登录，登录后采集自动继续',
+  blocked: '站点拒绝访问，本轮跳过',
 };
 
 export interface RunMonitorProps {
@@ -150,6 +158,26 @@ export function RunMonitor({
     () => liveEvents.reduce(applySourceEvent, initialSummary),
     [liveEvents, initialSummary],
   );
+
+  // A challenge pauses inside the crawl: the browser window is already in
+  // front of the operator, but a worker-side window is easy to miss. One toast
+  // per platform+reason turns "the run is stuck" into an instruction.
+  const announced = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    for (const event of liveEvents) {
+      if (event.type !== 'source.awaiting_human') continue;
+      const reason = stringField(event.payload, 'reason') ?? 'captcha';
+      const platform = stringField(event.payload, 'platform') ?? '该站点';
+      const key = `${platform}:${reason}`;
+      if (announced.current.has(key)) continue;
+      announced.current.add(key);
+      const waitMs = numberField(event.payload, 'waitMs');
+      toast.warning(`${platform} 需要你处理`, {
+        description: `${AWAITING_HUMAN_HINT[reason] ?? '请查看浏览器窗口'}${waitMs === null ? '' : `（等待 ${Math.round(waitMs / 1000)} 秒）`}`,
+        duration: 15_000,
+      });
+    }
+  }, [liveEvents]);
 
   const failures = useMemo(() => {
     const live = liveEvents

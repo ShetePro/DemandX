@@ -6,6 +6,7 @@ import { PgBoss } from 'pg-boss';
 
 import { writeRunDigest } from '@/lib/chat/run-digest';
 import { createCrawler, type Crawler } from '@/lib/crawl';
+import { defaultChallengeWaitMs } from '@/lib/crawl/playwright';
 import { browserRoot, profileDirFor } from '@/lib/crawl/platform-profile';
 import { createRobotsCache } from '@/lib/crawl/robots';
 import { readSnapshotText } from '@/lib/evidence/snapshot';
@@ -139,7 +140,10 @@ async function fetchRobots(url: string): Promise<string> {
  * settings; it is disposed when the run ends so no browser context outlives it.
  * The env flags stay a hard ceiling: settings can restrict, never expand them.
  */
-function createRunCrawler(settings: CrawlSettings): Crawler {
+function createRunCrawler(
+  runId: number,
+  settings: CrawlSettings,
+): Crawler {
   const browserEnabled = CRAWL_ENABLED && settings.enabled;
   return createCrawler({
     strategy: browserEnabled ? 'auto' : 'static',
@@ -154,6 +158,18 @@ function createRunCrawler(settings: CrawlSettings): Crawler {
             profileDir: (url: string) =>
               profileDirFor(url, { baseDir: BROWSER_DIR, fallback: PROFILE_DIR }),
             headless: process.env.CRAWL_HEADLESS !== 'false',
+            // A headed window is left open for the operator to clear a captcha
+            // or finish a login. The run event is what turns that window into a
+            // notification they can act on from the app.
+            onChallenge: (info) => {
+              void writeEvent(runId, 'source.awaiting_human', {
+                stage: 'S1',
+                url: info.url,
+                platform: info.platform,
+                reason: info.reason,
+                waitMs: defaultChallengeWaitMs(),
+              });
+            },
           },
         }
       : {}),
@@ -231,7 +247,7 @@ async function runStages(runId: number): Promise<void> {
   // reports back.
   let stage: 'S1' | 'S2' | 'S3' | 'S4' | 'S5' | 'S6' = 'S1';
 
-  const crawler = createRunCrawler(settings);
+  const crawler = createRunCrawler(runId, settings);
   const searchPorts = await buildSearchPorts();
   let outcome;
   try {

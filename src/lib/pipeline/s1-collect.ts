@@ -32,6 +32,13 @@ const SNIPPET_MIN_CHARS = 40;
 /** Bound extraction cost: snippets bypass the crawl cap, not the run budget. */
 const SNIPPET_SOURCE_CAP = 40;
 
+/**
+ * Ceiling on the window left open for a human inside one crawl. The browser
+ * tier has its own default (two minutes); this keeps a single page from
+ * consuming a whole run's deadline when the operator is away.
+ */
+const HUMAN_WAIT_CAP_MS = 120_000;
+
 /** Two pages this close are the same content republished; keep the first. */
 export const SIMHASH_DUPLICATE_THRESHOLD = 3;
 
@@ -341,9 +348,16 @@ export async function collectS1(ctx: RunContext, deps: CollectDeps): Promise<Res
           continue;
         }
 
+        // Cap the human wait by what is left of the run: a window left open for
+        // a captcha must never be the reason the run blows its deadline.
+        const remainingMs =
+          ctx.deadlineAt === null ? undefined : ctx.deadlineAt.getTime() - now().getTime();
+        const humanWaitMs =
+          remainingMs === undefined ? undefined : Math.max(0, Math.min(remainingMs, HUMAN_WAIT_CAP_MS));
+
         let crawled;
         try {
-          crawled = await deps.crawl.crawl(hit.url);
+          crawled = await deps.crawl.crawl(hit.url, humanWaitMs === undefined ? {} : { humanWaitMs });
         } catch (error) {
           skipped += 1;
           await emit(deps, 'source.failed', {

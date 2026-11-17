@@ -182,6 +182,34 @@ describe('findOpportunities', () => {
     if (!onlyInvented.ok) expect(onlyInvented.code).toBe('INVALID_OUTPUT');
   });
 
+  it('surfaces a platform wall instead of reporting an empty scan', async () => {
+    // Observed live: 小红书 answered with a login wall, so the scan showed three
+    // ideas and no hint that one platform had contributed nothing.
+    const walled: SearchPort = {
+      id: 'xiaohongshu',
+      platform: 'xiaohongshu',
+      async search(_query, options) {
+        options?.onIssue?.({
+          provider: 'xiaohongshu',
+          platform: 'xiaohongshu',
+          reason: 'login',
+        });
+        return [];
+      },
+    };
+
+    const result = await findOpportunities({
+      searchPorts: [walled, port('ddg', [hit(1), hit(2), hit(3), hit(4), hit(5)])],
+      queries: ['库存 同步', '库存 卖家', '库存 超卖'],
+      llm: llmReturning({ opportunities: [OPPORTUNITY] }),
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    // One row per platform+reason, not one per query.
+    expect(result.value.socialIssues).toEqual([{ platform: 'xiaohongshu', reason: 'login' }]);
+  });
+
   it('reports the model failure as LLM_UNAVAILABLE', async () => {
     const result = await findOpportunities({
       searchPorts: [port('ddg', [hit(1), hit(2), hit(3), hit(4), hit(5)])],
