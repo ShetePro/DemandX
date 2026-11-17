@@ -107,6 +107,32 @@ describe('createPlaywrightCrawler', () => {
     expect(page.waitForSelector).toHaveBeenCalledWith('#note-content', { timeout: 1_500 });
   });
 
+  it('reports an unsettled page that rendered nothing instead of a snapshot', async () => {
+    // The regression: a CSR social page that never hydrated was returned as
+    // `ok` with 100 characters of nav/footer text. S1 stored it as a source and
+    // moved to the next platform, so a run looked like it had been collected
+    // when nothing had.
+    // Shape taken from the live douyin shell: a nav-label list long enough for
+    // Readability to keep (193 chars measured), with no sentence punctuation.
+    const labels =
+      '精选 推荐 AI抖音 关注 朋友 我的 直播 放映厅 短剧 下载抖音精选 客户端 壁纸 通知 消息 投稿 精选 推荐 关注 朋友 我的 直播 放映厅 短剧 下载 客户端 壁纸 通知 消息 投稿';
+    const shell = `<!doctype html><html><head><title>抖音搜索</title></head><body>
+      <div id="root"><p>${labels}</p><p>${labels}</p></div></body></html>`;
+    const { launch, page } = harness(shell);
+    (page.waitForSelector as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      Object.assign(new Error('page.waitForSelector: Timeout 8000ms exceeded.'), {
+        name: 'TimeoutError',
+      }),
+    );
+    const crawler = createPlaywrightCrawler({ profileDir: '/tmp/demandx/profile', launch });
+
+    const result = await crawler.crawl('https://www.douyin.com/video/7412345678901234567');
+
+    expect(result.status).toBe('error');
+    if (result.status !== 'error') return;
+    expect(result.code).toBe('TIMEOUT');
+  });
+
   it('still returns a snapshot when the page never settles', async () => {
     const { launch, page } = harness(article);
     (page.waitForSelector as ReturnType<typeof vi.fn>).mockRejectedValueOnce(

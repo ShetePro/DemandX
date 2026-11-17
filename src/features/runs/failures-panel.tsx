@@ -69,6 +69,11 @@ export function FailuresPanel({ summary, items }: FailuresPanelProps) {
               {item.platform === null ? null : (
                 <p className="text-[11px] text-faint">{item.platform}</p>
               )}
+              {item.reason === 'login' && item.platform !== null ? (
+                <p className="text-[11px] text-warning">
+                  会话已过期：运行 pnpm crawl:login {item.platform} 登录后重新发起采集
+                </p>
+              ) : null}
             </li>
           ))}
         </ul>

@@ -138,6 +138,15 @@ export async function collectS1(ctx: RunContext, deps: CollectDeps): Promise<Res
   let skipped = 0;
   let needsHuman = 0;
   let done = 0;
+  /**
+   * Platforms whose browser session already proved expired in this run.
+   *
+   * Without this, every hit from that platform opens the browser again, waits
+   * out the settle budget, hits the same login wall and moves on — which is
+   * exactly the "it jumps to the next site without collecting" behaviour. One
+   * wall per platform is enough to queue the rest.
+   */
+  const walledPlatforms = new Set<string>();
   /** Slow ports (Reddit, GitHub) serve a bounded number of queries per run. */
   const portCalls = new Map<string, number>();
   let snippetSources = 0;
@@ -318,6 +327,20 @@ export async function collectS1(ctx: RunContext, deps: CollectDeps): Promise<Res
         if (fetched > 0 && delayMs > 0) await sleep(delayMs);
         fetched += 1;
 
+        // Session already known dead for this platform: queue the hit without
+        // opening another browser window that can only re-hit the same wall.
+        if (walledPlatforms.has(hit.platform)) {
+          needsHuman += 1;
+          seen.add(canonical);
+          await emit(deps, 'source.needs_human', {
+            stage: 'S1',
+            url: canonical,
+            platform: hit.platform,
+            reason: 'login',
+          });
+          continue;
+        }
+
         let crawled;
         try {
           crawled = await deps.crawl.crawl(hit.url);
@@ -334,6 +357,7 @@ export async function collectS1(ctx: RunContext, deps: CollectDeps): Promise<Res
 
         if (crawled.status === 'needs_human') {
           needsHuman += 1;
+          if (crawled.reason === 'login') walledPlatforms.add(hit.platform);
           // Queued for a person: re-fetching it for the next query in this run
           // would only re-detect the same wall.
           seen.add(canonical);

@@ -142,6 +142,24 @@ interface RawItem {
   text: string;
 }
 
+/**
+ * Text a logged-out search page shows instead of results. 小红书 answers with
+ * 「登录后查看搜索结果」 while staying on the same URL, so the final-URL check
+ * alone misses it and the port would report "0 hits" as if the query were empty.
+ */
+const LOGIN_WALL_TEXT = /登录后查看|请先登录|扫码登录|登录后可见|sign in to|log in to|login required/i;
+
+/**
+ * Why a platform search returned nothing. `login` means the session expired and
+ * the operator must re-run `pnpm crawl:login`; `selector` means the page loaded
+ * but the DOM no longer matches, which is a code fix, not an operator action.
+ * Pure so the decision is testable without a browser.
+ */
+export function emptyResultReason(finalUrl: string, body: string): 'login' | 'selector' {
+  if (/login|signin|passport/i.test(finalUrl)) return 'login';
+  return LOGIN_WALL_TEXT.test(body) ? 'login' : 'selector';
+}
+
 /** One platform, one query per scan: a search page plus a human-like scroll. */
 /** In-process guard: two scans in one server must not launch one profile twice. */
 const activeSearches = new Set<CrawlPlatform>();
@@ -296,8 +314,21 @@ export function createSocialSearch(platform: CrawlPlatform): SearchPort {
         );
 
         socialLog(platform, `hits=${(raw as RawItem[]).length}`);
-        if ((raw as RawItem[]).length === 0 && /login|signin|passport/i.test(finalUrl)) {
-          socialLog(platform, 'possible login wall: search redirected to a sign-in page');
+        if ((raw as RawItem[]).length === 0) {
+          // Zero items has two very different causes, and the operator can only
+          // fix one of them: an expired session (the page is a login wall) or a
+          // changed DOM. Saying which turns "it jumped to the next site with
+          // nothing" into an actionable line in the log.
+          const body = await page
+            .evaluate(() => document.body.innerText.replace(/\s+/g, ' ').slice(0, 400))
+            .catch(() => '');
+          const reason = emptyResultReason(finalUrl, body);
+          socialLog(
+            platform,
+            reason === 'login'
+              ? `login wall: 需要重新登录（${body.slice(0, 60)}…）——运行 pnpm crawl:login ${platform}`
+              : `0 hits and no login wall; the item selector may be stale: ${target.itemSelector}`,
+          );
         }
         return (raw as RawItem[]).slice(0, opts.limit).map((item) => ({
           url: item.url,

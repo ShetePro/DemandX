@@ -4,7 +4,13 @@ import { mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { acquireSearchLock, createSocialSearch, socialQueryFor, socialSearchUrl } from './social';
+import {
+  acquireSearchLock,
+  createSocialSearch,
+  emptyResultReason,
+  socialQueryFor,
+  socialSearchUrl,
+} from './social';
 
 describe('social search', () => {
   it('builds each platform search URL with the encoded query', () => {
@@ -30,6 +36,25 @@ describe('social search', () => {
   });
 });
 
+
+describe('emptyResultReason', () => {
+  it('blames the session when the page shows a login wall in place', () => {
+    // 小红书 keeps the search URL and swaps the results for a login prompt.
+    expect(
+      emptyResultReason(
+        'https://www.xiaohongshu.com/search_result?keyword=x',
+        '登录后查看搜索结果 可用 小红书 或 微信 扫码',
+      ),
+    ).toBe('login');
+    expect(emptyResultReason('https://x.com/i/flow/login', '')).toBe('login');
+  });
+
+  it('blames the selector when the page rendered but matches nothing', () => {
+    expect(
+      emptyResultReason('https://www.douyin.com/search/x', '精选 推荐 AI抖音 关注 朋友'),
+    ).toBe('selector');
+  });
+});
 
 describe('socialQueryFor', () => {
   it('cuts a planner phrase down to platform keywords', () => {

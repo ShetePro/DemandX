@@ -6,6 +6,23 @@ import type { CrawlPort, CrawlResult } from './port';
 import { applyStealth, domDigest, humanizeSocialPage } from './stealth';
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+
+/**
+ * An unsettled page must still look like prose to count as a read.
+ *
+ * A client-rendered social page that never hydrated hands back its shell: nav
+ * labels, footer, ICP filing number. Measured on this machine, douyin returns
+ * 105–366 characters of exactly that. Returning it as `ok` made the run store an
+ * empty snapshot and move on, so the operator watched the browser jump between
+ * platforms without collecting anything.
+ *
+ * The test is "one sentence", not a character count: a real short article is
+ * allowed through, while the shell — a list of UI labels with no sentence
+ * punctuation — is not. Only unsettled pages are judged, because a page that
+ * hydrated has already proved it rendered.
+ */
+const SHORT_PAGE_TEXT = 400;
+const SENTENCE_END = /[。！？!?]/;
 /** Hydration budget: a CSR app that misses it is still read, just un-settled. */
 const DEFAULT_SETTLE_TIMEOUT_MS = 8_000;
 /** Structure every article-shaped page has once its content has rendered. */
@@ -202,6 +219,14 @@ export function createPlaywrightCrawler(options: PlaywrightCrawlerOptions): Play
 
         const article = extractReadable(html, url);
         if (article === null) return { status: 'error', code: 'NOT_HTML', url };
+
+        // A page that never hydrated and yields only chrome is not a read. Report
+        // it as a timeout so the caller can skip or retry, instead of storing a
+        // snapshot that makes an empty round look successful.
+        const readable = article.text.trim();
+        if (!settled && readable.length < SHORT_PAGE_TEXT && !SENTENCE_END.test(readable)) {
+          return { status: 'error', code: 'TIMEOUT', url };
+        }
 
         // A CSR timeline is invisible to jsdom; append the live DOM text when
         // the readable extraction did not already contain it.

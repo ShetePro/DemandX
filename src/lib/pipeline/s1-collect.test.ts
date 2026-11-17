@@ -272,6 +272,34 @@ describe('collectS1', () => {
     expect(repo.rows.size).toBe(0);
   });
 
+  it('stops opening the browser for a platform whose session already expired', async () => {
+    // Observed live: xiaohongshu returned `needs_human: login` for every hit, so
+    // the run opened a window per hit, watched it land on the same wall and moved
+    // on. The operator saw the browser jump between sites without collecting.
+    const repo = createRepo();
+    const crawlCalls: string[] = [];
+    const urls = [
+      'https://example.com/a',
+      'https://example.com/b',
+      'https://example.com/c',
+    ];
+    const port = createPort(
+      'ddg',
+      urls.map((url) => hit(url, 'xiaohongshu')),
+    );
+    const crawl = createCrawl(
+      Object.fromEntries(
+        urls.map((url) => [url, { status: 'needs_human' as const, reason: 'login' as const, url }]),
+      ),
+      crawlCalls,
+    );
+
+    const summary = expectOk(await collectS1(context(), deps(port, crawl, repo)));
+
+    expect(crawlCalls).toEqual(['https://example.com/a']);
+    expect(summary).toEqual({ sources: 0, skipped: 0, needsHuman: 3 });
+  });
+
   it('returns DEADLINE_EXCEEDED before issuing a search when the deadline has passed', async () => {
     const repo = createRepo();
     const searchCalls: string[] = [];
@@ -409,9 +437,11 @@ describe('collectS1', () => {
       'ddg',
       urls.map((url) => hit(url)),
     );
+    // `captcha`, not `login`: a login wall is remembered per platform after the
+    // first hit, which would stop the second fetch before the cap could matter.
     const crawl = createCrawl(
       Object.fromEntries(
-        urls.map((url) => [url, { status: 'needs_human' as const, reason: 'login' as const, url }]),
+        urls.map((url) => [url, { status: 'needs_human' as const, reason: 'captcha' as const, url }]),
       ),
       crawlCalls,
     );
