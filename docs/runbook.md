@@ -264,6 +264,8 @@ S3 的硬门槛是**每个聚类至少 3 个独立来源**；达不到的方向�
 
 - 登录与抓取都尽量使用本机已安装的 Chrome（`channel: 'chrome'`，缺失时回退 Playwright Chromium）、`zh-CN` locale 与 `Asia/Shanghai` 时区，并移除 `navigator.webdriver` 等自动化标记；`CRAWL_BROWSER_CHANNEL=bundled` 可强制使用内置 Chromium。
 - 小红书 / 抖音 / 知乎 / X 的抓取**强制 headed**（即使 `CRAWL_HEADLESS` 为 true），读取前做几秒随机滚动与鼠标移动，再通过 Playwright/CDP 读取渲染后的 DOM；帖子/文章节点会追加到快照文本供 S2 提取证据。验证码和登录墙仍然只记录为 `needs_human`，不会自动破解。
+- 「浏览器一闪而过、还没采集就换下一个站」有两个已知原因，现在都会明确报出来：① 该平台会话过期——第一个命中就命中登录墙后，本轮不再为同平台其它命中重开窗口，而是直接记 `待人工 / 需要登录`，「失败与人工队列」里会提示 `pnpm crawl:login <platform>`；② 页面没有渲染出正文（客户端渲染没 hydrate）——过去会把导航栏/备案号当成快照存下并算「已采集」，现在少于 400 字且没有句末标点的未渲染页面按 `TIMEOUT` 记为采集失败，不会产生空证据。
+- 平台内搜索（灵感雷达）0 命中时会在 `~/.demandx/logs/social-<platform>.log` 区分原因：页面正文出现「登录后查看搜索结果」等字样判为登录墙并给出重登命令，否则判为选择器失效并打印当前 `itemSelector`。
 - X / Twitter 的反爬与账号风控更严，抓取前请确认遵守其 ToS；需要登录的页面先用「去登录」完成人工登录。
 - 卡片上的「近期使用 / 较久未用」只表示 profile 目录的 mtime；真实登录状态点「检测登录」：会用无头浏览器打开该 profile，只检查登录 cookie 的**名称**（小红书 `web_session`、抖音 `sessionid/sessionid_ss/sid_tt`、知乎 `z_c0`、X `auth_token`），不会读取 cookie 值。显示「未检测到登录 cookie」就说明目录虽被使用过，但当前没有有效会话。
 - 如果浏览器窗口没弹出或页面打不开，卡片右侧有「窗口打不开？手动打开」链接；
