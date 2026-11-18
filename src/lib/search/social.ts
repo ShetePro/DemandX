@@ -239,6 +239,10 @@ export function createSocialSearch(platform: CrawlPlatform): SearchPort {
         const { chromium } = await import('@playwright/test');
         const options = {
           headless: false,
+          // A Chrome that will not start (leftover profile lock, broken update)
+          // otherwise blocks the whole scan: the search loop can only notice the
+          // deadline between ports.
+          timeout: 45_000,
           args: [
             '--disable-blink-features=AutomationControlled',
             '--no-first-run',
