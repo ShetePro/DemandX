@@ -64,21 +64,19 @@ const MAX_ATTEMPTS = 2;
 let scanInFlight = false;
 
 /**
- * Proven business-shaped probes appended to every plan. The planner supplies
- * the novelty; these guarantee the pool contains commercially anchored
- * snippets even when a newly invented angle is too narrow for the engines.
+ * Broad software keywords appended to every plan. The planner supplies the
+ * novelty; these guarantee the round still looks at the software/indie
+ * vocabulary when a planned angle is too narrow for the engines.
  */
-const FALLBACK_PROBES = 8;
+const FALLBACK_PROBES = 2;
 
 /**
- * Two demand-shaped searches run every round: the planner invents novelty, but
- * these guarantee the evidence pool contains first-person "I need / 求推荐"
- * posts instead of only vendor pages and third-person complaints.
+ * One demand-shaped search runs every round: the planner invents novelty, but
+ * this guarantees the pool contains a first-person "I need / 求推荐" post
+ * instead of only vendor pages and third-person complaints. One, not two: the
+ * round must stay short enough to search every keyword.
  */
-const DEMAND_PROBES = [
-  '求推荐 小公司 手工 工具 发票 对账',
-  'I need a tool to automate manual invoices and reconciliation',
-] as const;
+const DEMAND_PROBES = ['求推荐 工具'] as const;
 
 /**
  * NDJSON instead of a server action: the dialog must show which phase is

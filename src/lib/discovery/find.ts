@@ -132,8 +132,10 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
   const prior = deps.priorFingerprints ?? [];
   const priorIdeas = deps.priorIdeas ?? [];
 
-  // Queries run together: discovery is interactive, and the adapters' shared
-  // limiter already serialises calls per host, so this does not burst.
+  // One query at a time, in order. Running them together spent every port's
+  // budget on the first second and made the round look like a single blended
+  // search; sequential rounds keep each topic's hits attributable and let the
+  // deadline stop the tail instead of the whole batch.
   const portCalls = new Map<string, number>();
   const portSeen = new Map<string, number>();
   /**
@@ -150,55 +152,64 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
     scanLog(`social issue: ${issue.platform} ${issue.reason}`);
   };
   const searchClock = deps.now ?? Date.now;
-  const perQuery = await Promise.all(
-    queries.map(async (query) => {
-      const answered: {
-        provider: string;
-        hits: { url: string; title: string; snippet: string; platform: string }[];
-      }[] = [];
+  const perQuery: {
+    provider: string;
+    hits: { url: string; title: string; snippet: string; platform: string }[];
+  }[][] = [];
+  for (const [index, query] of queries.entries()) {
+    // Every remaining query would break on its first port anyway; stopping the
+    // outer loop keeps the log and the UI honest about where the round ended.
+    if (deps.budget !== undefined && deps.budget.expired(searchClock())) {
+      scanLog(`search phase stopped after ${index} of ${queries.length} queries`);
+      break;
+    }
+    deps.onPhase?.('search', index);
+    const answered: {
+      provider: string;
+      hits: { url: string; title: string; snippet: string; platform: string }[];
+    }[] = [];
 
-      for (const port of deps.searchPorts) {
-        // The search phase must respect the scan deadline too. The social ports
-        // drive a headed browser (launch + goto + scroll ≈ 20s each), so a
-        // handful of them can outlast the whole interactive budget while the UI
-        // still shows "检索中".
-        if (deps.budget !== undefined && deps.budget.expired(searchClock())) {
-          scanLog(`search phase stopped at the scan deadline (query="${query}")`);
-          break;
-        }
-        // Slow platforms serve a bounded number of queries per scan; queries a
-        // port cannot answer do not spend its budget.
-        if (port.supportsQuery !== undefined && !port.supportsQuery(query)) continue;
-        const seen = portSeen.get(port.id) ?? 0;
-        portSeen.set(port.id, seen + 1);
-        if (port.queryOffset !== undefined && seen < port.queryOffset) continue;
-        const used = portCalls.get(port.id) ?? 0;
-        if (port.maxQueries !== undefined && used >= port.maxQueries) continue;
-        portCalls.set(port.id, used + 1);
-        try {
-          const hits = await port.search(query, {
-            limit: DISCOVERY_HITS_PER_QUERY,
-            onIssue: (issue) => noteIssue({ platform: issue.platform, reason: issue.reason }),
-          });
-          if (hits.length === 0) continue;
-          answered.push({
-            provider: port.id,
-            hits: hits.map((hit) => ({
-              url: hit.url,
-              title: hit.title,
-              snippet: hit.snippet,
-              platform: hit.platform,
-            })),
-          });
-        } catch {
-          // A blocked engine is expected; the next port (or the keyed fallback)
-          // gets the same query. Only a total wash-out fails the scan.
-        }
+    for (const port of deps.searchPorts) {
+      // The search phase must respect the scan deadline too. The social ports
+      // drive a headed browser (launch + goto + scroll ≈ 20s each), so a
+      // handful of them can outlast the whole interactive budget while the UI
+      // still shows "检索中".
+      if (deps.budget !== undefined && deps.budget.expired(searchClock())) {
+        scanLog(`search phase stopped at the scan deadline (query="${query}")`);
+        break;
       }
+      // Slow platforms serve a bounded number of queries per scan; queries a
+      // port cannot answer do not spend its budget.
+      if (port.supportsQuery !== undefined && !port.supportsQuery(query)) continue;
+      const seen = portSeen.get(port.id) ?? 0;
+      portSeen.set(port.id, seen + 1);
+      if (port.queryOffset !== undefined && seen < port.queryOffset) continue;
+      const used = portCalls.get(port.id) ?? 0;
+      if (port.maxQueries !== undefined && used >= port.maxQueries) continue;
+      portCalls.set(port.id, used + 1);
+      try {
+        const hits = await port.search(query, {
+          limit: DISCOVERY_HITS_PER_QUERY,
+          onIssue: (issue) => noteIssue({ platform: issue.platform, reason: issue.reason }),
+        });
+        if (hits.length === 0) continue;
+        answered.push({
+          provider: port.id,
+          hits: hits.map((hit) => ({
+            url: hit.url,
+            title: hit.title,
+            snippet: hit.snippet,
+            platform: hit.platform,
+          })),
+        });
+      } catch {
+        // A blocked engine is expected; the next port (or the keyed fallback)
+        // gets the same query. Only a total wash-out fails the scan.
+      }
+    }
 
-      return answered;
-    }),
-  );
+    perQuery.push(answered);
+  }
 
   const candidates: { source: DiscoverySource; query: string }[] = [];
   const providers = new Set<string>();
@@ -595,6 +606,15 @@ function buildPrompt(
       ? '（本轮没有含商业线索的片段）'
       : businessIndexes.map((index) => `[${index}]`).join(' ');
 
+  // Broad keyword queries mostly surface discussion, not price lists. When the
+  // round holds no commercial snippet, telling the model "do not output an idea
+  // without one" would return zero ideas and turn a working scan into
+  // INVALID_OUTPUT; ask for the grounded idea instead and let the deck flag it.
+  const commercialRule =
+    businessIndexes.length === 0
+      ? '- 本轮没有含价格/付费线索的片段：只要片段里有真实的软件/开发场景描述，就可以输出灵感，但 problem 必须写清这是讨论里的抱怨而非已付费证据。'
+      : '- 每条灵感的 evidence 至少引用一条下方「必选证据来源」里的编号；这些片段含价格、付费、招聘、外包或替代方案。没有商业线索可引用就不要输出这条灵感。';
+
   const firstHandAvailable = ordered.some((source) => isFirstHandSource(source.url));
   const demandRule =
     demandIndexes.length === 0
@@ -642,7 +662,7 @@ function buildPrompt(
 - currentAlternative 写用户现在怎么解决；competitors 只写片段里点名的产品或服务，没有就空数组。
 - monetization 只能是 subscription / usage / one-time / service。
 - mvp 写一个人 1–2 周能上线的范围；需要牌照、硬件、双边市场或大规模数据的想法不要输出。
-- 每条灵感的 evidence 至少引用一条下方「必选证据来源」里的编号；这些片段含价格、付费、招聘、外包或替代方案。没有商业线索可引用就不要输出这条灵感。
+${commercialRule}
 ${firstHandRule}
 ${demandRule}
 - 片段之间互相矛盾或只是同一来源的重复，不要当成多个灵感。

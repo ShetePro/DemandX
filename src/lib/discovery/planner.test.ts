@@ -69,14 +69,12 @@ function llmAnswering(data: unknown) {
 const VALID = {
   angles: ['诊所排班', '门店库存', '外贸单据'],
   queries: [
-    { query: '诊所 排班 excel 换班', angle: '诊所排班', language: 'zh' as const },
-    { query: 'clinic scheduling spreadsheet tool', angle: '诊所排班', language: 'en' as const },
-    { query: '门店 库存 手工 对账', angle: '门店库存', language: 'zh' as const },
-    { query: 'retail inventory spreadsheet small shop', angle: '门店库存', language: 'en' as const },
-    { query: '外贸 单据 英文 模板', angle: '外贸单据', language: 'zh' as const },
-    { query: 'export invoice template tool', angle: '外贸单据', language: 'en' as const },
-    { query: '牙科 诊所 预约 管理', angle: '诊所排班', language: 'zh' as const },
-    { query: 'dental clinic appointment spreadsheet', angle: '诊所排班', language: 'en' as const },
+    { query: '诊所 排班', angle: '诊所排班', language: 'zh' as const },
+    { query: 'clinic scheduling', angle: '诊所排班', language: 'en' as const },
+    { query: '库存管理', angle: '门店库存', language: 'zh' as const },
+    { query: 'inventory software', angle: '门店库存', language: 'en' as const },
+    { query: '外贸单据', angle: '外贸单据', language: 'zh' as const },
+    { query: 'export documentation', angle: '外贸单据', language: 'en' as const },
   ],
   rationale: '热点里诊所排班与门店库存的抱怨最多。',
 };
@@ -132,7 +130,8 @@ describe('planScan', () => {
     expect(plan.strategy).toBe('fallback');
     expect(plan.angles.length).toBeGreaterThanOrEqual(3);
     expect(plan.queries.every((item) => plan.angles.includes(item.angle))).toBe(true);
-    expect(plan.queries.length).toBeGreaterThanOrEqual(8);
+    // One broad keyword per query, searched one by one: six is a full round.
+    expect(plan.queries.length).toBeGreaterThanOrEqual(6);
   });
 
   it('rejects an answer whose queries point at angles it did not declare', async () => {
@@ -153,12 +152,13 @@ describe('planScan', () => {
 });
 
 describe('normalizePlan', () => {
-  it('dedupes queries and rejects fewer than eight usable ones', () => {
+  it('dedupes queries and rejects a plan that drops an angle instead', () => {
     const plan = normalizePlan(VALID, 'model-x');
-    expect(plan?.queries).toHaveLength(8);
+    expect(plan?.queries).toHaveLength(6);
     expect(plan?.model).toBe('model-x');
 
-    const tooFew = normalizePlan({ ...VALID, queries: VALID.queries.slice(0, 4) });
+    // Four queries cannot cover three angles once one is duplicated away.
+    const tooFew = normalizePlan({ ...VALID, queries: VALID.queries.slice(0, 3) });
     expect(tooFew).toBeNull();
   });
 

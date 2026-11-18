@@ -1,7 +1,7 @@
 import type { LlmPort } from '@/lib/llm/port';
 
 import { resolvePlannedAngle } from './angles';
-import { coveredDomains, domainOf, domainLabel } from './domains';
+import { coveredDomains, domainOf, domainLabel, isThemeDomain } from './domains';
 import { parseJsonObject } from './json';
 import { scanLog } from './log';
 import { DISCOVERY_QUERIES_PER_SCAN, pickDiscoveryQueries } from './queries';
@@ -13,25 +13,29 @@ import {
 } from './types';
 
 /** Angle used when the model cannot plan; keeps every result angle-tagged. */
-export const FALLBACK_ANGLE = '通用业务手工痛点';
+export const FALLBACK_ANGLE = '软件开发机会';
 
 /**
  * A fallback round still needs several angles: the prompt allows one idea per
- * angle, so a single-angle plan could only ever produce one card.
+ * angle, so a single-angle plan could only ever produce one card. They are broad
+ * software themes, mirroring the query pool — a fallback round must look like a
+ * normal round, not a hidden finance-only round.
  */
 export const FALLBACK_ANGLES = [
-  '发票与报销',
-  '对账与收款',
-  '库存与订单',
-  '客服与排班',
+  '开发与接单',
+  '独立产品',
+  '出海与本地化',
+  '效率工具',
 ] as const;
 
 /** Best-effort theme for a query when no model plan exists. */
 export function fallbackAngleFor(query: string): string {
-  if (/对账|收款|账单|催收|reconcil|payment|payout/i.test(query)) return '对账与收款';
-  if (/库存|订单|超卖|inventory|oversell|order/i.test(query)) return '库存与订单';
-  if (/发票|报销|票据|invoice|expense|receipt/i.test(query)) return '发票与报销';
-  if (/客服|排班|工单|support|schedul|ticket/i.test(query)) return '客服与排班';
+  if (/出海|海外|本地化|locali[sz]|global|翻译|多语言/i.test(query)) return '出海与本地化';
+  if (/独立开发|独立产品|side project|indie|micro saas|solo|build in public/i.test(query)) {
+    return '独立产品';
+  }
+  if (/外包|接单|freelance|contract|client work|agency/i.test(query)) return '开发与接单';
+  if (/效率|工具|workflow|tool|automat|no-code|nocode/i.test(query)) return '效率工具';
   return FALLBACK_ANGLE;
 }
 
@@ -56,22 +60,18 @@ export const PLAN_TIMEOUT_MS = 110_000;
  * themes" attractor a pure trend prompt falls into.
  */
 export const EXPLORATION_SEEDS: readonly string[] = [
-  '法律与合规',
-  '餐饮与门店',
-  '建筑与装修',
-  '教育与培训',
-  '诊所与健康',
-  '物流与货代',
-  '电商运营',
-  '宠物服务',
-  '健身与运动',
-  '房产中介',
-  '制造业工厂',
-  '农业与合作社',
-  '活动与会展',
-  '非营利组织',
-  '保险与理赔',
-  '本地生活服务',
+  '独立开发与出海',
+  '开发者工具',
+  '小微企业 SaaS',
+  'AI 应用',
+  '内容创作者工具',
+  '电商与履约工具',
+  '效率与自动化',
+  '开源商业化',
+  '设计与创意工具',
+  '团队协作与招聘',
+  '数据分析与报表',
+  '无代码与低代码',
 ];
 
 export interface PlanPorts {
@@ -134,6 +134,12 @@ export function cleanDirections(directions: readonly string[] = []): string[] {
   return clean;
 }
 
+/** Distinctness key: buyer domains group, but software themes stay separate. */
+function seedKey(seed: string): string {
+  const domain = domainOf(seed);
+  return domain === null || isThemeDomain(domain) ? seed : domain;
+}
+
 function pickSeeds(random: () => number): string[] {
   const pool = [...EXPLORATION_SEEDS];
   const seeds: string[] = [];
@@ -142,9 +148,9 @@ function pickSeeds(random: () => number): string[] {
     const seed = pool.splice(index, 1)[0] ?? '';
     if (seed === '') continue;
     // Two seeds in the same buyer domain produce variations of one angle;
-    // require the second seed to open a different market.
-    const seedDomain = domainOf(seed);
-    if (seeds.some((chosen) => domainOf(chosen) === seedDomain)) continue;
+    // require the second seed to open a different market. Software themes are
+    // directions of their own, so they are compared by label.
+    if (seeds.some((chosen) => seedKey(chosen) === seedKey(seed))) continue;
     seeds.push(seed);
   }
   return seeds;
@@ -202,21 +208,22 @@ export function buildPlanPrompt(
 
   const fixedRule = directed
     ? `- 本轮用户指定了方向：${directions.join('、')}。angles 必须逐字等于这个列表，不得增删或改名。
-- 每个指定方向输出 2–4 条查询，共 4–12 条；中英文都要有；仍然是行业词 + 痛点词 + 商业语境的组合。
+- 每个指定方向输出 1–2 条查询；中英文都要有；每条查询只放一个宽泛关键词，不要拼接多个。
 - 不要引入列表之外的角度；历史扫描里的角度只用于避免重复写法。`
-    : `- 输出 3–6 个互不重叠的角度，且必须来自不同的买家领域（财务、人力、客服、电商、物流、建筑、制造、医疗、教育、餐饮、法律、销售、健身、房产、宠物、会展、农业、保险、软件运维、设计）；同一领域只能出现一个角度，禁止用同一产品形态换行业凑数。
-- 每个角度必须能对应一个具体买家（谁）与具体工作流（做什么），不要写"AI 工具""效率提升"这类空泛主题。${avoid === '' ? '' : `\n- 最近扫描已覆盖这些领域，本轮不要再选：${avoid}。`}`;
+    : `- 输出 3–5 个互不重叠的角度，主题限定在软件/产品/独立开发生态（如「独立开发」「出海与本地化」「开发与接单」「SaaS 工单」「开发者工具」），不要只盯财务或发票这类单一业务环节。
+- 每个角度写清"谁"（开发者、小团队、独立创业者…）与"哪类软件工作流"，不要写"AI 工具""效率提升"这类空泛主题。
+- 查询必须是**宽泛关键词**：像真实用户在搜索框里打的「软件开发」「独立开发」「产品经理」「出海」「side project」「micro saas」这样，一到两个词即可；不要写行业痛点长句，不要把多个关键词用空格拼成一句话。${avoid === '' ? '' : `\n- 最近扫描已覆盖这些领域，本轮不要再选：${avoid}。`}`;
 
   return {
     system: `你是产品机会雷达的侦察规划员。任务不是复述热点，而是为一个独立开发者规划本轮要验证的角度和搜索查询。
 规则：
 ${fixedRule}
-- 角度名必须是 2–10 个字的短标签（如「诊所排班」「外贸单据」），不要写成解释句、不要带冒号；具体买家与工作流放进查询词里。
+- 角度名必须是 2–10 个字的短标签（如「独立开发」「出海工具」），不要写成解释句、不要带冒号。
 - 历史扫描出现过的角度不要重复；如果某个角度已被采用（用户真的开始研究），可以换一个更窄的子方向继续深挖，但要在角度名里体现差异。
-- 查询要像真实用户会打出的关键词，包含行业词 + 痛点词，不要用站点限定符，不要堆砌同义词。
-- 自动规划时输出 6–8 条查询，每个角度至少 1 条；中英文都要有。
-- 查询必须能带出商业语境：优先"愿意付费/报价/采购/招聘/外包/替代方案/太贵"这类词，避免只检索教程、百科或纯情绪讨论；每个角度都要能回答"谁现在为此花钱或花时间"。
-- 优先从本轮热点里寻找"人们最近正在抱怨/求工具"的工作流，但不要原样抄标题；热点只用来启发角度。
+- 每条查询是一个宽泛的软件/产品关键词（1–2 个词），不要拼接多个词，不要站点限定符，不要同义词堆砌；扫描会一条一条地搜索。
+- 自动规划时输出 4–6 条查询，每个角度至少 1 条；中英文都要有。
+- 查询要覆盖"软件产品/独立开发/出海/工具"这类广谱主题，而不是某个垂直行业的报销流程；具体值得做的方向交给分析模型从片段里判断。
+- 可以借用本轮热点判断现在哪些软件方向在升温，但不要原样抄标题，也不要把热点标题写成查询。
 ${directed ? '- 探索种子本轮不适用，方向已由用户指定。' : '- 把探索种子当作本轮必须认真看的方向，可以产出 1–2 个与种子相关的角度。'}
 - rationale 用一句中文说明本轮为什么选这些角度（≤60 字）。${hint === undefined ? '' : `\n\n上一轮的问题：${hint}`}`,
     user: `最近热点（Hacker News，近 14 天，按热度）：
@@ -366,15 +373,28 @@ export function normalizePlan(
     // is how six construction variants become a spread-out plan instead of an
     // all-or-nothing rejection.
     for (const angle of declared) {
-      const domain = domainOf(angle) ?? `angle:${angle}`;
-      if (avoidDomains.includes(domain)) continue;
-      const used = angles.filter((kept) => (domainOf(kept) ?? `angle:${kept}`) === domain).length;
-      if (used >= 2) continue;
+      const buyerDomain = domainOf(angle);
+      if (avoidDomains.includes(buyerDomain ?? `angle:${angle}`)) continue;
+      // Software themes are several valid directions at once (独立开发 / 出海 /
+      // 开发者工具), so only buyer-vertical angles are capped at two per round.
+      if (!isThemeDomain(buyerDomain)) {
+        const domain = buyerDomain ?? `angle:${angle}`;
+        const used = angles.filter((kept) => (domainOf(kept) ?? `angle:${kept}`) === domain).length;
+        if (used >= 2) continue;
+      }
       angles.push(angle);
     }
     if (angles.length < 3) return null;
-    const distinct = new Set(angles.map((angle) => domainOf(angle) ?? `angle:${angle}`)).size;
-    if (distinct < 2) return null;
+    // Identical angles were deduped above, so a round is broad enough when it
+    // names three distinct labels; the buyer-domain check below only applies to
+    // rounds that actually used buyer verticals.
+    const buyerDomains = new Set(
+      angles
+        .map((angle) => domainOf(angle))
+        .filter((domain): domain is string => domain !== null && !isThemeDomain(domain)),
+    );
+    const usesOnlyThemes = angles.every((angle) => isThemeDomain(domainOf(angle)));
+    if (!usesOnlyThemes && buyerDomains.size < 2) return null;
   }
 
   const seen = new Set<string>();
@@ -394,16 +414,12 @@ export function normalizePlan(
     return [{ query, angle, language: item.language }];
   });
 
+  // One broad query per angle is enough now: a scan searches them one by one,
+  // so six long phrases per round would spend the whole deadline in the search
+  // phase instead of reaching the model.
   const covered = new Set(queries.map((item) => item.angle));
-  if (directed) {
-    if (!angles.every((angle) => covered.has(angle))) return null;
-    if (queries.length < Math.min(6, angles.length * 2)) return null;
-  } else {
-    // Trimming may drop some of the model's queries; the kept angles must all
-    // still be represented, and the plan must stay broad enough to be useful.
-    if (!angles.every((angle) => covered.has(angle))) return null;
-    if (queries.length < Math.min(6, angles.length * 2)) return null;
-  }
+  if (!angles.every((angle) => covered.has(angle))) return null;
+  if (queries.length < Math.max(4, Math.min(angles.length, 6))) return null;
 
   return {
     angles,

@@ -122,6 +122,8 @@ const LAUNCH_ARGS = [
 
 const LAUNCH_OPTIONS = {
   args: LAUNCH_ARGS,
+  /** Same reason as the social port: a hung launch must not eat the run. */
+  timeout: 45_000,
   // `null` keeps the real window size in headed mode; a fixed viewport is one
   // of the cheapest automation signals.
   viewport: null,

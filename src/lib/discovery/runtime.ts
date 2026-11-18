@@ -4,6 +4,7 @@ import { getChain } from '@/lib/llm/chain-repository';
 import { resolveApiKey } from '@/lib/llm/repository';
 import { recordLlmUsage } from '@/lib/llm/usage-recorder';
 import { createBingSearch } from '@/lib/search/bing';
+import { createDuckDuckGoSearch } from '@/lib/search/ddg';
 import { createGitHubSearch } from '@/lib/search/github';
 import { createRateLimiter } from '@/lib/search/limiter';
 import { createRedditSearch } from '@/lib/search/reddit';
@@ -27,6 +28,9 @@ export async function createDiscoveryRuntime(): Promise<
   const searchPorts: SearchPort[] = [
     createHnCommentSearch(deps),
     createBingSearch(deps),
+    // DDG carries the Chinese corpus that Bing's default market misses; broad
+    // keywords like「软件开发」only return real pages through this adapter.
+    createDuckDuckGoSearch(deps),
     // First-hand demand on slow, rate-limited platforms: a few queries each.
     createRedditSearch(deps),
     { ...createGitHubSearch(deps), maxQueries: 4 },

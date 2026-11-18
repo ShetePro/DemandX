@@ -53,6 +53,11 @@ export function parseBingHtml(html: string, limit: number): SearchHit[] {
   return hits;
 }
 
+/** True when the query is mostly CJK, so the market has to match it. */
+function isChineseQuery(query: string): boolean {
+  return /[\u4e00-\u9fff]/.test(query);
+}
+
 export function createBingSearch(deps: SearchDeps = {}): SearchPort {
   return {
     id: 'bing',
@@ -60,6 +65,14 @@ export function createBingSearch(deps: SearchDeps = {}): SearchPort {
     async search(q, opts) {
       const url = new URL(ENDPOINT);
       url.searchParams.set('q', q);
+      // Without a market Bing answers a Chinese query with whatever it thinks
+      // is popular worldwide — measured: 「软件开发」 returned Google Earth help
+      // pages, 「独立开发」 returned qipao-tailoring videos. The market and the
+      // language hint are what make it search the Chinese corpus.
+      if (isChineseQuery(q)) {
+        url.searchParams.set('mkt', 'zh-CN');
+        url.searchParams.set('setlang', 'zh-Hans');
+      }
       return parseBingHtml(await getText(url.toString(), deps), opts.limit);
     },
   };

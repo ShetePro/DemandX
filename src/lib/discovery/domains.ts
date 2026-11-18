@@ -97,6 +97,14 @@ const DOMAINS: readonly { id: string; label: string; keywords: readonly string[]
     keywords: ['保险', '保險', '理赔', '理賠', '保费', '保費', 'insurance', 'claim', 'premium'],
   },
   {
+    // The radar now plans broad software themes (独立开发 / 出海 / 微SaaS), not
+    // one buyer vertical. They are grouped here so "different domains" stays
+    // meaningful while several software angles may coexist in one round.
+    id: 'software',
+    label: '软件与产品',
+    keywords: ['独立开发', '獨立開發', '软件开发', '軟體開發', '个人开发', '個人開發', '开发者', '開發者', '开发者工具', '出海', '產品', '产品', 'saas', 'indie', 'side project', 'micro saas', 'solo', 'build in public', 'no-code', 'nocode', 'freelance', '副业', '副業', '效率工具', '工具产品'],
+  },
+  {
     id: 'devops',
     label: '软件与运维',
     keywords: ['运维', '運維', '部署', '监控', '監控', '模型', '自托管', '開發', '开发', '代码', '代碼', 'devops', 'deploy', 'monitor', 'self-host', 'llm', 'developer'],
@@ -107,6 +115,19 @@ const DOMAINS: readonly { id: string; label: string; keywords: readonly string[]
     keywords: ['设计', '設計', '素材', '剪辑', '剪輯', '视频', '視頻', '图片', '圖片', 'design', 'video', 'image', 'editing'],
   },
 ];
+
+/**
+ * Domains that describe *where the software gets built*, not which buyer it
+ * serves. A radar round about 独立开发/出海/开发者工具 is several valid angles in
+ * one theme, so these must not be capped at two per round and must not push the
+ * next round away from the whole software vocabulary.
+ */
+const THEME_DOMAINS: ReadonlySet<string> = new Set(['software', 'devops']);
+
+/** True when an angle's domain is a software theme rather than a buyer market. */
+export function isThemeDomain(domain: string | null): boolean {
+  return domain !== null && THEME_DOMAINS.has(domain);
+}
 
 /** Best matching buyer domain, or `null` for a generic angle. */
 export function domainOf(text: string): string | null {
@@ -133,12 +154,13 @@ export function domainLabel(id: string): string {
   return DOMAINS.find((domain) => domain.id === id)?.label ?? id;
 }
 
-/** Domain ids covered by a list of angles, in first-seen order. */
+/** Buyer domains covered by a list of angles, in first-seen order. */
 export function coveredDomains(angles: readonly string[]): string[] {
   const seen: string[] = [];
   for (const angle of angles) {
     const domain = domainOf(angle);
-    if (domain !== null && !seen.includes(domain)) seen.push(domain);
+    if (domain === null || isThemeDomain(domain)) continue;
+    if (!seen.includes(domain)) seen.push(domain);
   }
   return seen;
 }

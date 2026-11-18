@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
-import { parseBingHtml } from './bing';
+import { createBingSearch, parseBingHtml } from './bing';
 
 const fixture = readFileSync(
   new URL('../../../tests/fixtures/search/bing.html', import.meta.url),
@@ -37,5 +37,30 @@ describe('parseBingHtml', () => {
     const linkless = '<li class="b_algo"><div class="b_caption"><p>No title link</p></div></li>';
     expect(parseBingHtml(linkless, 5)).toEqual([]);
     expect(parseBingHtml('', 5)).toEqual([]);
+  });
+});
+
+describe('createBingSearch market', () => {
+  function captured(query: string): Promise<string> {
+    let seen = '';
+    const search = createBingSearch({
+      async fetch(input: RequestInfo | URL) {
+        seen = String(input);
+        return new Response('<html><body></body></html>', { status: 200 });
+      },
+    } as never);
+    return search.search(query, { limit: 3 }).then(() => seen);
+  }
+
+  it('asks for the Chinese market on a Chinese keyword', async () => {
+    // Without it Bing answers 「软件开发」 with Google Earth help pages.
+    const url = new URL(await captured('软件开发'));
+    expect(url.searchParams.get('mkt')).toBe('zh-CN');
+    expect(url.searchParams.get('setlang')).toBe('zh-Hans');
+  });
+
+  it('leaves an English keyword on the default market', async () => {
+    const url = new URL(await captured('indie hacker'));
+    expect(url.searchParams.get('mkt')).toBeNull();
   });
 });

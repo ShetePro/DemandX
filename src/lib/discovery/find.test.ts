@@ -94,6 +94,48 @@ describe('findOpportunities', () => {
     expect(prompt.user).toContain('https://example.com/post-1');
   });
 
+  it('searches one keyword at a time instead of firing the whole round', async () => {
+    // Observed intent: broad software keywords are cheap on their own, but a
+    // round that fires them together spends every port's budget at once and
+    // makes the hits unattributable.
+    let active = 0;
+    let peak = 0;
+    const order: string[] = [];
+    const slowPort: SearchPort = {
+      id: 'slow',
+      platform: 'web',
+      async search(query) {
+        active += 1;
+        peak = Math.max(peak, active);
+        order.push(query);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        active -= 1;
+        // Each query's hits must be on-topic for that query, or the relevance
+        // gate drops them before the ordering assertion means anything.
+        const n = order.length;
+        return [
+          {
+            url: `https://example.com/${n}/a`,
+            title: `${query} 讨论 ${n}`,
+            snippet: `${query}：一个人做工具太累，愿意付费买现成的，预算 ${n}00 元。`,
+            platform: 'hn' as const,
+          },
+        ];
+      },
+    };
+
+    await findOpportunities({
+      searchPorts: [slowPort],
+      queries: ['独立开发', 'side project', '软件开发'],
+      llm: llmReturning({ opportunities: [] }),
+    });
+
+    // Concurrency, not the idea count: the point is that the round never has
+    // two keyword searches in flight.
+    expect(peak).toBe(1);
+    expect(order).toEqual(['独立开发', 'side project', '软件开发']);
+  });
+
   it('dedupes URLs across ports and stops at the source cap', async () => {
     const many = Array.from({ length: 30 }, (_, index) => hit(index));
     const result = await findOpportunities({

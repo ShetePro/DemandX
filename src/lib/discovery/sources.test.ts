@@ -152,6 +152,26 @@ describe('selectSources', () => {
     expect(selected.filter((item) => item.url === 'https://example.com/price')).toHaveLength(1);
   });
 
+  it('drops a software download portal that merely repeats the keyword', () => {
+    // Measured on a broad「软件开发」round: 腾讯软件中心 / PC下载网 filled four of
+    // twelve source slots while describing no workflow at all.
+    const query = '软件开发';
+    const selected = selectSources(
+      [
+        candidate('https://example.com/dl', '软件下载大全 - 绿色免费软件', '软件开发 下载站', query),
+        candidate(
+          'https://news.ycombinator.com/item?id=1',
+          '独立开发三年，我的软件卖了 4000 份',
+          '软件开发 太难了，我自己做了个工具，愿意付费的用户比想象中多。',
+          query,
+        ),
+      ],
+      10,
+    );
+
+    expect(selected.map((item) => item.url)).toEqual(['https://news.ycombinator.com/item?id=1']);
+  });
+
   it('drops an off-topic page that carries no commercial signal', () => {
     const selected = selectSources(
       [

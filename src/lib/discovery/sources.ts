@@ -60,6 +60,15 @@ export const COMMUNITY_HOSTS: readonly string[] = [
 ];
 
 /**
+ * Download portals, not pages. Broad keywords like「软件开发」land on them first
+ * ("软件下载大全", "PC下载网"), and measured they filled four of twelve source
+ * slots in one round. They never describe a workflow, so they are dropped before
+ * scoring rather than out-ranked.
+ */
+const DOWNLOAD_PORTAL_PATTERN =
+  /软件下载|下載|下载中心|软件大全|软件中心|应用商店|下载站|绿色版|破解版|download free software|software download/i;
+
+/**
  * Commercial context: money, time cost, hiring, paid alternatives. A snippet
  * without one of these is someone's opinion, not a market signal.
  */
@@ -127,6 +136,11 @@ function matchesHost(host: string, list: readonly string[]): boolean {
 export function isBlockedSource(url: string | DiscoverySource): boolean {
   const host = hostOf(typeof url === 'string' ? url : url.url);
   return host === '' || matchesHost(host, BLOCKED_HOSTS);
+}
+
+/** A download portal: keyword-shaped, workflow-free, never a demand source. */
+export function isDownloadPortal(source: DiscoverySource): boolean {
+  return DOWNLOAD_PORTAL_PATTERN.test(`${source.title}\n${source.snippet}`);
 }
 
 export function isCommunitySource(url: string | DiscoverySource): boolean {
@@ -279,6 +293,8 @@ export function selectSources(
   const scored = candidates.flatMap((candidate) => {
     if (seenUrls.has(candidate.source.url)) return [];
     seenUrls.add(candidate.source.url);
+
+    if (isDownloadPortal(candidate.source)) return [];
 
     const score = scoreSource(candidate.source, candidate.query);
     if (score < 0) return [];
