@@ -33,6 +33,9 @@ export const BLOCKED_HOSTS: readonly string[] = [
   'iciba.com',
   'youdao.com',
   'dict.cn',
+  // Dictionary mirrors that answer any Chinese character as a "result"; measured
+  // they filled eight of eleven rows in the human queue, each one a captcha.
+  '18dao.net',
   'redbeanlyrics.com',
   'lyrics.com',
   'genius.com',

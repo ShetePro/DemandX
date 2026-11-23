@@ -256,6 +256,8 @@ const sourceEventPayloadSchema = z.object({
   platform: z.string().optional(),
   reason: z.string().optional(),
   code: z.string().optional(),
+  /** Which stage wrote the event: an S2 failure is extraction, not collection. */
+  stage: z.string().optional(),
 });
 
 /** One failed/skipped/queued page, newest first. */
@@ -265,6 +267,8 @@ export interface RecentSourceEvent {
   url: string | null;
   platform: string | null;
   reason: string | null;
+  /** `S1` for collection, `S2` for extraction; null on older rows. */
+  stage: string | null;
   createdAt: Date;
 }
 
@@ -298,6 +302,7 @@ export async function listRecentSourceEvents(
           url: fields.url ?? null,
           platform: fields.platform ?? null,
           reason: fields.reason ?? fields.code ?? null,
+          stage: fields.stage ?? null,
           createdAt: row.createdAt,
         };
       }),

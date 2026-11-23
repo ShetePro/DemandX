@@ -392,7 +392,7 @@ describe('planScan model failure', () => {
     const text = vi.fn(async () => ({
       ok: false as const,
       code: 'LLM_UNAVAILABLE' as const,
-      message: '所有 provider 均失败（bulk）：CommandCode#a: timeout、CommandCode#b: http 403',
+      message: '所有 provider 均失败（bulk）：CommandCode#a: timeout\nCommandCode#b: http 403',
     }));
 
     await planScan({

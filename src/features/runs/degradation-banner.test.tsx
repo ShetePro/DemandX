@@ -51,7 +51,8 @@ describe('DegradationBanner', () => {
     render(<DegradationBanner status="failed" summary={CLEAN} error="DEADLINE_EXCEEDED" />);
 
     expect(screen.getByText('部分采集未完成')).toBeVisible();
-    expect(screen.getByText('错误代码：DEADLINE_EXCEEDED')).toBeVisible();
+    // The operator needs the meaning first; the code stays for bug reports.
+    expect(screen.getByText('错误代码：超过本轮时间上限（DEADLINE_EXCEEDED）')).toBeVisible();
   });
 
   it('renders nothing when the collection was complete', () => {

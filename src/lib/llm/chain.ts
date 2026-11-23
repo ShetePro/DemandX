@@ -67,7 +67,9 @@ function summarize(failures: Failure[]): string {
         ? `${label(failure.item)}: ${failure.code}`
         : `${label(failure.item)}: ${failure.code}（${failure.detail}）`,
     )
-    .join('、');
+    // One provider per line: the operator reads this to decide which model to
+    // swap, and a single '、'-joined paragraph of ids and URLs is unreadable.
+    .join('\n');
 }
 
 /**

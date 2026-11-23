@@ -298,7 +298,7 @@ export function OpportunityPage({
           role="alert"
           className="flex flex-col items-start gap-3 rounded-2xl border border-danger/40 bg-danger-soft px-5 py-4"
         >
-          <p className="text-sm text-danger">{error.message}</p>
+          <p className="whitespace-pre-line text-sm text-danger">{error.message}</p>
           {MODEL_FAILURE_CODES.has(error.code) ? (
             <Link
               href="/settings/llm"
@@ -493,7 +493,9 @@ function Scanning({
           })}
         </ol>
 
-        <p className="text-[11px] text-faint">通常需要 30–60 秒（含 Reddit / GitHub 的限速检索）；模型单次超过 45 秒会明确提示超时。</p>
+        <p className="text-[11px] text-faint">
+          整轮上限 5 分钟：规划最多 110 秒，关键词逐条检索（含 Reddit / GitHub 限速与四个社交平台的有头窗口）。某个模型调用超时会明确提示，不会静默变慢。
+        </p>
       </div>
     </section>
   );
@@ -752,6 +754,8 @@ function DirectionPicker({
 
         <div className="ml-auto flex items-center gap-2">
           <input
+            id="discovery-direction-input"
+            name="direction"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {

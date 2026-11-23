@@ -26,6 +26,48 @@ export interface NeedsHumanItem {
   runStage: string | null;
 }
 
+/**
+ * One row per distinct URL, newest first. A retried run re-queues the same wall
+ * and a single run can reach one URL through two queries; either way the
+ * operator has one page to clear, not three. Pure so it can be tested without
+ * a database.
+ */
+export function dedupeByUrl(
+  rows: readonly {
+    eventId: number;
+    runId: number;
+    payload: unknown;
+    createdAt: Date;
+    runStatus: string;
+    runStage: string | null;
+  }[],
+  limit: number,
+): NeedsHumanItem[] {
+  const seenUrls = new Set<string>();
+  const items: NeedsHumanItem[] = [];
+  for (const row of rows) {
+    const payload = needsHumanPayloadSchema.safeParse(row.payload);
+    const fields = payload.success ? payload.data : {};
+    const url = fields.url ?? null;
+    if (url !== null) {
+      if (seenUrls.has(url)) continue;
+      seenUrls.add(url);
+    }
+    items.push({
+      eventId: row.eventId,
+      runId: row.runId,
+      url,
+      platform: fields.platform ?? null,
+      reason: fields.reason ?? null,
+      createdAt: row.createdAt,
+      runStatus: row.runStatus,
+      runStage: row.runStage,
+    });
+    if (items.length >= limit) break;
+  }
+  return items;
+}
+
 /** SQLSTATE only: postgres.js errors also carry query text and parameters. */
 function storageFailure<T>(action: string, error: unknown): Result<T> {
   const state = (error as { code?: unknown } | null)?.code;
@@ -34,8 +76,9 @@ function storageFailure<T>(action: string, error: unknown): Result<T> {
 }
 
 /**
- * Newest first across all runs. Two rows for the same run are expected: they
- * are two different blocked pages, and retrying the run collects both.
+ * Newest first across all runs, one row per distinct URL. Two pages from the
+ * same run are two tasks; the same page queued twice (a retried run, or two
+ * queries hitting it) is one.
  */
 export async function listNeedsHuman(limit = NEEDS_HUMAN_LIMIT): Promise<Result<NeedsHumanItem[]>> {
   const capped =
@@ -55,24 +98,12 @@ export async function listNeedsHuman(limit = NEEDS_HUMAN_LIMIT): Promise<Result<
       .innerJoin(runs, eq(runEvents.runId, runs.id))
       .where(eq(runEvents.type, 'source.needs_human'))
       .orderBy(desc(runEvents.id))
-      .limit(capped);
+      // Retried runs re-queue the same wall, and one run can hit the same URL
+      // twice through two queries; without the over-fetch the list would be
+      // mostly duplicates of one page.
+      .limit(capped * 4);
 
-    return ok(
-      rows.map((row) => {
-        const payload = needsHumanPayloadSchema.safeParse(row.payload);
-        const fields = payload.success ? payload.data : {};
-        return {
-          eventId: row.eventId,
-          runId: row.runId,
-          url: fields.url ?? null,
-          platform: fields.platform ?? null,
-          reason: fields.reason ?? null,
-          createdAt: row.createdAt,
-          runStatus: row.runStatus,
-          runStage: row.runStage,
-        };
-      }),
-    );
+    return ok(dedupeByUrl(rows, capped));
   } catch (error) {
     return storageFailure('读取待人工队列', error);
   }

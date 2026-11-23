@@ -1,10 +1,6 @@
 /**
- * Operator-facing platform names. Kept outside the client component so the RSC
- * page and the card render the same label from one place.
+ * Operator-facing platform names. The map itself lives in `components/common`
+ * so the evidence views render the same labels; this re-export keeps the
+ * settings page reading from one place.
  */
-export const PLATFORM_LABELS: Readonly<Record<string, string>> = {
-  xiaohongshu: '小红书',
-  douyin: '抖音',
-  zhihu: '知乎',
-  twitter: 'X / Twitter',
-};
+export { PLATFORM_LABELS } from '@/components/common/platform-label';

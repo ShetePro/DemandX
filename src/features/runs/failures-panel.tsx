@@ -2,7 +2,7 @@ import { Badge } from '@/components/ui/badge';
 import type { SourceEventSummary } from '@/lib/runs/sources-repository';
 import { formatRelativeTime } from '@/lib/utils/format';
 
-import { sourceEventTypeLabel, sourceReasonLabel } from './labels';
+import { sourceEventTypeLabel, sourceReasonLabel } from '@/components/common/status-labels';
 
 export interface FailureItem {
   key: string;
@@ -10,6 +10,8 @@ export interface FailureItem {
   url: string | null;
   platform: string | null;
   reason: string | null;
+  /** `S1` collection or `S2` extraction; drives the row's label. */
+  stage?: string | null;
   createdAt: Date | null;
 }
 
@@ -54,7 +56,7 @@ export function FailuresPanel({ summary, items }: FailuresPanelProps) {
             <li key={item.key} className="flex flex-col gap-0.5 py-2 first:pt-0 last:pb-0">
               <div className="flex items-center gap-2">
                 <span className="text-[11px] font-medium text-muted">
-                  {sourceEventTypeLabel(item.type)}
+                  {sourceEventTypeLabel(item.type, item.stage ?? null)}
                 </span>
                 <span className="text-[11px] text-faint">{sourceReasonLabel(item.reason)}</span>
                 {item.createdAt === null ? null : (

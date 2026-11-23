@@ -3,7 +3,7 @@ import { TriangleAlert } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import type { SourceEventSummary } from '@/lib/runs/sources-repository';
 
-import { sourceReasonLabel } from './labels';
+import { failureCodeLabel, sourceReasonLabel } from '@/components/common/status-labels';
 
 export interface DegradationBannerProps {
   /** Run status from the live fold; `failed` alone is enough to degrade. */
@@ -64,7 +64,7 @@ export function DegradationBanner({ status, summary, error }: DegradationBannerP
           </ul>
 
           {status === 'failed' && error !== null ? (
-            <p className="mt-2 text-xs text-danger">错误代码：{error}</p>
+            <p className="mt-2 text-xs text-danger">错误代码：{failureCodeLabel(error)}</p>
           ) : null}
         </div>
       </div>

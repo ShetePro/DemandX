@@ -4,6 +4,7 @@ import { ExternalLink } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
+import { platformLabel } from '@/components/common/platform-label';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -88,14 +89,14 @@ export function EvidenceSheet({ item, onClose, onChanged }: EvidenceSheetProps) 
             <SheetHeader>
               <SheetTitle>证据 #{item.id}</SheetTitle>
               <SheetDescription>
-                {item.platform} · {formatRelativeTime(item.publishedAt ?? item.createdAt)}
+                {platformLabel(item.platform)} · {formatRelativeTime(item.publishedAt ?? item.createdAt)}
               </SheetDescription>
             </SheetHeader>
 
             <dl className="grid grid-cols-2 gap-2 text-xs">
               <div>
                 <dt className="text-muted">平台</dt>
-                <dd className="mt-0.5 text-fg">{item.platform}</dd>
+                <dd className="mt-0.5 text-fg">{platformLabel(item.platform)}</dd>
               </div>
               <div>
                 <dt className="text-muted">时间</dt>

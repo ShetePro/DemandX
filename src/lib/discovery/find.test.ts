@@ -715,7 +715,7 @@ describe('findOpportunities', () => {
             ok: false,
             code: 'LLM_UNAVAILABLE',
             message:
-              '所有 provider 均失败（bulk）：OpenCode Go#glm-5.3-flash: network、OpenCode Go#big-pickle: cooldown',
+              '所有 provider 均失败（bulk）：OpenCode Go#glm-5.3-flash: network\nOpenCode Go#big-pickle: cooldown',
           } as never;
         },
       } as unknown as LlmPort,

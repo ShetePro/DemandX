@@ -4,6 +4,7 @@ import { createColumnHelper, tableFeatures, useTable } from '@tanstack/react-tab
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 
+import { platformLabel } from '@/components/common/platform-label';
 import { SignalBadge } from '@/components/common/signal-badge';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -65,7 +66,7 @@ const columns = helper.columns([
   }),
   helper.accessor('platform', {
     header: '平台',
-    cell: (ctx) => <span className="text-fg">{ctx.getValue()}</span>,
+    cell: (ctx) => <span className="text-fg">{platformLabel(ctx.getValue())}</span>,
   }),
   helper.accessor((row) => row.publishedAt ?? row.createdAt, {
     id: 'time',
@@ -205,7 +206,7 @@ export function EvidenceTable({ items, counts, filters, platforms, onOpen }: Evi
               <option value="">全部平台</option>
               {platforms.map((platform) => (
                 <option key={platform} value={platform}>
-                  {platform}
+                  {platformLabel(platform)}
                 </option>
               ))}
             </select>

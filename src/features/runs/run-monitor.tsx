@@ -101,6 +101,7 @@ function toFailureItem(event: RunEvent): FailureItem {
     url: stringField(payload, 'url'),
     platform: stringField(payload, 'platform'),
     reason: stringField(payload, 'reason') ?? stringField(payload, 'code'),
+    stage: stringField(payload, 'stage'),
     createdAt: null,
   };
 }
@@ -191,6 +192,7 @@ export function RunMonitor({
       url: item.url,
       platform: item.platform,
       reason: item.reason,
+      stage: item.stage,
       createdAt: item.createdAt,
     }));
 
@@ -205,7 +207,9 @@ export function RunMonitor({
         error={state.error ?? initialError}
       />
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      {/* `items-start`: the failure list is usually taller than the stepper,
+          and stretching the stepper leaves a large empty card under it. */}
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
         <StageStepper
           state={state}
           startedAt={startedAt}

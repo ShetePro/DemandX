@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { useRunStream } from '@/lib/hooks/use-run-stream';
 import type { RunEvent, RunStateSeed, RunStreamState } from '@/lib/runs/event-reducer';
 import { RUN_STAGES, STATUS_META, stageLabel, stageMark } from '@/lib/runs/stages';
+import { failureCodeLabel } from '@/components/common/status-labels';
 import { cn } from '@/lib/utils/cn';
 
 export type RunActivityProps = {
@@ -122,7 +123,7 @@ function LiveRunActivity({
 
       {failed && state.error !== null ? (
         <p className="mt-2 rounded-lg border border-danger/40 bg-danger-soft px-2.5 py-2 text-[11.5px] leading-5 text-danger">
-          失败原因：{state.error}
+          失败原因：{failureCodeLabel(state.error)}
         </p>
       ) : null}
 
@@ -289,7 +290,7 @@ function TerminalCard({ state, runId }: { state: RunStreamState; runId: number }
 
 export function summarizeState(state: RunStreamState): string {
   if (state.status === 'failed') {
-    return state.error === null ? '研究失败' : `研究失败：${state.error}`;
+    return state.error === null ? '研究失败' : `研究失败：${failureCodeLabel(state.error)}`;
   }
   if (state.status === 'cancelled') return '研究已取消';
   if (state.status !== 'finished') return '研究已结束';
