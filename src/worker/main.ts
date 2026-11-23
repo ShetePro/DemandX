@@ -11,6 +11,7 @@ import { browserRoot, profileDirFor } from '@/lib/crawl/platform-profile';
 import { createRobotsCache } from '@/lib/crawl/robots';
 import { readSnapshotText } from '@/lib/evidence/snapshot';
 import { createLlmPort } from '@/lib/llm';
+import type { LlmPort } from '@/lib/llm/port';
 import { getChain } from '@/lib/llm/chain-repository';
 import { recordLlmUsage } from '@/lib/llm/usage-recorder';
 import { resolveApiKey } from '@/lib/llm/repository';
@@ -114,13 +115,16 @@ async function buildSearchPorts(): Promise<SearchPort[]> {
 const llm = createLlmPort({
   loadChain: getChain,
   resolveApiKey,
-  recordUsage: (item, usage) =>
+  // `context.runId` is what makes a call attributable: every stage passes its
+  // run id, so the ledger answers "which model did this run use".
+  recordUsage: (item, usage, context) =>
     void recordLlmUsage({
       providerId: item.providerId,
       model: item.modelId,
       kind: item.kind,
       promptTokens: usage.in,
       completionTokens: usage.out,
+      runId: context?.runId ?? null,
     }),
 });
 
@@ -247,6 +251,17 @@ async function runStages(runId: number): Promise<void> {
   // reports back.
   let stage: 'S1' | 'S2' | 'S3' | 'S4' | 'S5' | 'S6' = 'S1';
 
+  /**
+   * The module-level port keeps provider cooldowns in memory, but every call it
+   * makes must record the run that paid for it. One wrapper per run is enough:
+   * stages stay unaware and the ledger row is attributable.
+   */
+  const runLlm: LlmPort = {
+    structured: (schema, prompt, options) =>
+      llm.structured(schema, prompt, { ...options, usageContext: { runId } }),
+    text: (prompt, options) => llm.text(prompt, { ...options, usageContext: { runId } }),
+  };
+
   const crawler = createRunCrawler(runId, settings);
   const searchPorts = await buildSearchPorts();
   let outcome;
@@ -260,10 +275,10 @@ async function runStages(runId: number): Promise<void> {
         recordQuery,
         limits: { delayMs: pickDelayMs(settings), maxPages: settings.maxPagesPerRun },
         ...(SNAPSHOT_DIR === '' ? {} : { snapshotDir: SNAPSHOT_DIR }),
-        planQueries: (idea) => planSearchQueries(idea, llm),
+        planQueries: (idea) => planSearchQueries(idea, runLlm),
       },
       s2: {
-        llm,
+        llm: runLlm,
         repo: { listSources: listSourcesForExtraction, insertEvidence },
         // The snapshot is content-addressed, so the source's hash is all the
         // read needs; a missing file throws and S2 counts that page as failed.
@@ -271,15 +286,15 @@ async function runStages(runId: number): Promise<void> {
           readSnapshotText(source.contentHash, SNAPSHOT_DIR === '' ? undefined : SNAPSHOT_DIR),
       },
       s3: {
-        llm,
+        llm: runLlm,
         repo: { listAcceptedEvidence, insertOpportunity },
       },
       s4: {
-        llm,
+        llm: runLlm,
         repo: { listOpportunities, listEvidenceByIds, replaceScores },
       },
       s5: {
-        llm,
+        llm: runLlm,
         repo: {
           listOpportunities,
           listScores,

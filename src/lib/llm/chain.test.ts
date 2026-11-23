@@ -53,12 +53,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function makePort(chain: ChainItem[], keys: Record<number, string | null> = {}) {
+function makePort(
+  chain: ChainItem[],
+  options: {
+    keys?: Record<number, string | null>;
+    recordUsage?: (item: ChainItem, usage: { in: number; out: number }, context?: { runId?: number | null }) => void;
+  } = {},
+) {
   return createLlmPort({
     loadChain: async () => ({ ok: true, value: chain }),
-    resolveApiKey: async (providerId: number) => ({ ok: true, value: keys[providerId] ?? null }),
+    resolveApiKey: async (providerId: number) => ({
+      ok: true,
+      value: options.keys?.[providerId] ?? null,
+    }),
     now: () => clock,
     retryDelayMs: 0,
+    ...(options.recordUsage === undefined ? {} : { recordUsage: options.recordUsage }),
   });
 }
 
@@ -174,7 +184,7 @@ describe('createLlmPort · text', () => {
           headers: { 'x-opencode-session': 'session-1', authorization: 'Bearer injected' },
         },
       ],
-      { 1: 'sk-real-key' },
+      { keys: { 1: 'sk-real-key' } },
     );
     const result = await port.text(PROMPT, { profile: 'bulk' });
 
@@ -241,7 +251,7 @@ describe('createLlmPort · text', () => {
       .mockResolvedValueOnce(new Response('{"error":"bad key"}', { status: 401 }))
       .mockResolvedValueOnce(new Response(null, { status: 400 }));
 
-    const result = await makePort([A, B], { 1: 'sk-secret-one', 2: 'sk-secret-two' }).text(PROMPT, {
+    const result = await makePort([A, B], { keys: { 1: 'sk-secret-one', 2: 'sk-secret-two' } }).text(PROMPT, {
       profile: 'bulk',
     });
 
@@ -430,8 +440,28 @@ describe('createLlmPort · structured', () => {
 
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.message).toContain('GoUsageLimitError');
+    // The provider that answered is named, not a hardcoded vendor: a message
+    // saying "OpenCode Go" while CommandCode is configured sends the operator
+    // to fix the wrong account.
+    expect(result.message).toContain('A 用量已用尽');
+    expect(result.message).toContain('usage limit');
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('records which run paid for the call', async () => {
+    // 580/580 ledger rows had no run id: the ledger could not answer "which
+    // model did this run use", only "this machine spent tokens".
+    const recordUsage = vi.fn();
+    const port = makePort([A], { recordUsage });
+    fetchMock.mockResolvedValueOnce(answer('ok'));
+
+    await port.text(PROMPT, { profile: 'bulk', usageContext: { runId: 42 } });
+
+    expect(recordUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ providerName: 'A' }),
+      expect.any(Object),
+      { runId: 42 },
+    );
   });
 
   it('does not cool a provider down for a transport blip', async () => {

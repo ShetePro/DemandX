@@ -36,6 +36,8 @@ const chatRequestSchema = z.object({
  * the auto-answer for a freshly created thread asks "要我开始吗?" while the run
  * is already queued — the user has started it by asking.
  */
+/** The run this conversation belongs to, for usage attribution. `null` when
+ * the thread has none yet — chat messages before the first run still happen. */
 async function describeThreadRun(threadId: number | undefined): Promise<string> {
   if (threadId === undefined) return '';
 
@@ -82,10 +84,17 @@ export async function POST(request: Request): Promise<Response> {
 
   const tools = createChatTools({ threadId: parsed.data.threadId });
   const messages = toRequestMessages(parsed.data.messages as ChatMessage[]);
-  const [runContext, evidenceContext] = await Promise.all([
+  const [runContext, evidenceContext, threadRun] = await Promise.all([
     describeThreadRun(parsed.data.threadId),
     describeThreadEvidence(parsed.data.threadId),
+    parsed.data.threadId === undefined
+      ? Promise.resolve(null)
+      : getLatestRunForThread(parsed.data.threadId).then((latest) =>
+          latest.ok ? (latest.value?.id ?? null) : null,
+        ),
   ]);
+  const threadRunId = threadRun;
+
 
   try {
     const result = streamText({
@@ -110,6 +119,9 @@ export async function POST(request: Request): Promise<Response> {
           kind: used.kind,
           promptTokens: usage.inputTokens ?? 0,
           completionTokens: usage.outputTokens ?? 0,
+          // The thread's newest run is what the operator sees next to this
+          // answer; attributing chat spend to it keeps the ledger readable.
+          runId: threadRunId,
         });
       },
     });

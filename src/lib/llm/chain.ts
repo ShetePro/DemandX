@@ -9,7 +9,15 @@ import { complete as google } from './adapters/google';
 import { complete as ollama } from './adapters/ollama';
 import { complete as openaiCompatible } from './adapters/openai-compatible';
 import type { Adapter, AdapterFailure, AdapterResult } from './adapters/types';
-import type { CallOptions, ChainItem, LlmPort, Profile, Prompt, Usage } from './port';
+import type {
+  CallOptions,
+  ChainItem,
+  LlmPort,
+  Profile,
+  Prompt,
+  Usage,
+  UsageContext,
+} from './port';
 import { withProviderHeaders } from './provider-headers';
 import type { AppErrorCode, ProviderKind, Result } from './types';
 
@@ -39,8 +47,13 @@ type Attempt =
 export type LlmPortDeps = {
   loadChain: (profile: Profile) => Promise<Result<ChainItem[]>>;
   resolveApiKey: (providerId: number) => Promise<Result<string | null>>;
-  /** Called after every successful call; ledger writes must never throw here. */
-  recordUsage?: ((item: ChainItem, usage: Usage) => void) | undefined;
+  /**
+   * Called after every successful call; ledger writes must never throw here.
+   * `context` carries the caller's run id so the ledger row is attributable.
+   */
+  recordUsage?:
+    | ((item: ChainItem, usage: Usage, context: UsageContext | undefined) => void)
+    | undefined;
   now?: (() => number) | undefined;
   cooldownMs?: number | undefined;
   /** Pause before retrying a transport failure; tests may set 0. */
@@ -317,7 +330,7 @@ export function createLlmPort(deps: LlmPortDeps): LlmPort {
                   if (settled) return;
                   if (outcome.ok) {
                     settled = true;
-                    deps.recordUsage?.(item, outcome.usage);
+                    deps.recordUsage?.(item, outcome.usage, options.usageContext);
                     resolve(ok({ text: outcome.text, used: item, usage: outcome.usage }));
                     return;
                   }
@@ -372,7 +385,7 @@ export function createLlmPort(deps: LlmPortDeps): LlmPort {
             options.maxOutputTokens,
           );
           if (result.ok) {
-            deps.recordUsage?.(item, result.usage);
+            deps.recordUsage?.(item, result.usage, options.usageContext);
             return ok({ text: result.text, used: item, usage: result.usage });
           }
           failures.push({
@@ -380,13 +393,15 @@ export function createLlmPort(deps: LlmPortDeps): LlmPort {
             code: result.code,
             ...(result.detail === undefined ? {} : { detail: result.detail }),
           });
-          // OpenCode Go reports an exhausted plan as 429; every model on the
-          // same key will answer the same way, so stop instead of burning the
-          // operator's next four minutes on other chain items.
+          // A subscription reports an exhausted plan as 429; every model on the
+          // same key answers the same way, so stop instead of burning the
+          // operator's next four minutes on other chain items. The provider is
+          // named from the item that actually answered — the message used to
+          // say "OpenCode Go" no matter which provider was configured.
           if (result.detail !== undefined && /usage limit|GoUsageLimit/i.test(result.detail)) {
             return fail(
               'LLM_UNAVAILABLE',
-              'OpenCode Go 用量已用尽（GoUsageLimitError）：请等待额度重置，或在 /settings/llm 切换到其他 provider。',
+              `${item.providerName} 用量已用尽（${result.detail}）：请等待额度重置，或在 /settings/llm 切换到其他 provider。`,
             );
           }
         }
@@ -445,13 +460,15 @@ export function createLlmPort(deps: LlmPortDeps): LlmPort {
             code: result.code,
             ...(result.detail === undefined ? {} : { detail: result.detail }),
           });
-          // OpenCode Go reports an exhausted plan as 429; every model on the
-          // same key will answer the same way, so stop instead of burning the
-          // operator's next four minutes on other chain items.
+          // A subscription reports an exhausted plan as 429; every model on the
+          // same key answers the same way, so stop instead of burning the
+          // operator's next four minutes on other chain items. The provider is
+          // named from the item that actually answered — the message used to
+          // say "OpenCode Go" no matter which provider was configured.
           if (result.detail !== undefined && /usage limit|GoUsageLimit/i.test(result.detail)) {
             return fail(
               'LLM_UNAVAILABLE',
-              'OpenCode Go 用量已用尽（GoUsageLimitError）：请等待额度重置，或在 /settings/llm 切换到其他 provider。',
+              `${item.providerName} 用量已用尽（${result.detail}）：请等待额度重置，或在 /settings/llm 切换到其他 provider。`,
             );
           }
               sawOtherFailure = true;
@@ -460,7 +477,7 @@ export function createLlmPort(deps: LlmPortDeps): LlmPort {
 
             const decoded = decode(result.text, schema);
             if (decoded.ok) {
-              deps.recordUsage?.(item, result.usage);
+              deps.recordUsage?.(item, result.usage, options.usageContext);
               return ok({ data: decoded.value, used: item, usage: result.usage });
             }
 

@@ -4,8 +4,10 @@ import { notFound } from 'next/navigation';
 import { PageHeader } from '@/components/common/page-header';
 import { Button } from '@/components/ui/button';
 import { QueryTable } from '@/features/runs/query-table';
+import { RunModelUsageLine } from '@/features/runs/model-usage-line';
 import { RunMonitor } from '@/features/runs/run-monitor';
 import { isTerminalStatus, toRunEvents } from '@/lib/runs/event-reducer';
+import { readRunModelUsage } from '@/lib/llm/run-usage';
 import { getRun, getRunContext, readRecentEvents } from '@/lib/runs/repository';
 import {
   listQueries,
@@ -28,6 +30,14 @@ function errorCode(error: unknown): string | null {
   if (typeof error !== 'object' || error === null || !('code' in error)) return null;
   const { code } = error;
   return typeof code === 'string' && code.length > 0 ? code : null;
+}
+
+/** Run-attributed ledger rows exist from this date; older runs cannot be read back. */
+const USAGE_ATTRIBUTION_SINCE = new Date('2026-11-23T00:00:00Z').getTime();
+
+function usageLegacy(startedAt: Date | null, now: number): boolean {
+  const started = startedAt?.getTime() ?? now;
+  return started < USAGE_ATTRIBUTION_SINCE;
 }
 
 function ideaTitle(idea: string): string {
@@ -54,15 +64,17 @@ export default async function RunPage({ params }: RunPageProps) {
   const runId = Number(rawRunId);
   if (!Number.isSafeInteger(runId) || runId <= 0) notFound();
 
-  const [run, context, events, queries, summary, failures, reportExists] = await Promise.all([
-    getRun(runId),
-    getRunContext(runId),
-    readRecentEvents(runId),
-    listQueries(runId),
-    summarizeSourceEvents(runId),
-    listRecentSourceEvents(runId, 10),
-    hasReport(runId),
-  ]);
+  const [run, context, events, queries, summary, failures, reportExists, modelUsage] =
+    await Promise.all([
+      getRun(runId),
+      getRunContext(runId),
+      readRecentEvents(runId),
+      listQueries(runId),
+      summarizeSourceEvents(runId),
+      listRecentSourceEvents(runId, 10),
+      hasReport(runId),
+      readRunModelUsage(runId),
+    ]);
 
   if (!run.ok) throw new Error(run.message);
   if (run.value === null) notFound();
@@ -73,6 +85,7 @@ export default async function RunPage({ params }: RunPageProps) {
   if (!summary.ok) throw new Error(summary.message);
   if (!failures.ok) throw new Error(failures.message);
   if (!reportExists.ok) throw new Error(reportExists.message);
+  if (!modelUsage.ok) throw new Error(modelUsage.message);
 
   const record = run.value;
   const now = new Date().getTime();
@@ -106,6 +119,9 @@ export default async function RunPage({ params }: RunPageProps) {
       />
 
       <div className="flex flex-col gap-4">
+        {/* Legacy runs predate run-attributed ledger rows: say so instead of
+            showing an empty list that reads like "no model was called". */}
+        <RunModelUsageLine rows={modelUsage.value} legacy={usageLegacy(record.startedAt, now)} />
         <RunMonitor
           runId={runId}
           initialEvents={toRunEvents(events.value)}

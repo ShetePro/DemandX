@@ -42,7 +42,16 @@ export type CallOptions = {
    * text the caller throws away.
    */
   maxOutputTokens?: number;
+  /** Attributed to the run that paid for this call, when there is one. */
+  usageContext?: UsageContext;
 };
+
+/**
+ * Which run a call belongs to. Pipeline stages pass theirs so the per-call
+ * ledger can answer "what did this run cost and which model answered it" —
+ * without it every row is unattributed (measured: 580/580 rows had no run).
+ */
+export type UsageContext = { runId?: number | null };
 
 /** Token counts as reported by the provider; 0 when it reports nothing. */
 export type Usage = { in: number; out: number };
