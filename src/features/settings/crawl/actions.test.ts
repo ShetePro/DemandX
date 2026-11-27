@@ -4,7 +4,14 @@ const mocks = vi.hoisted(() => {
   const unref = vi.fn();
   const on = vi.fn();
   const spawn = vi.fn(() => ({ unref, on }));
-  return { spawn, unref, on };
+  return { spawn, unref, on, isProfileLocked: vi.fn(() => false) };
+});
+
+// The real lock probe reads ~/.demandx, which makes this suite depend on
+// whatever the operator happens to have open. Stub it: one test drives it.
+vi.mock('@/lib/crawl/platform-profile', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/crawl/platform-profile')>();
+  return { ...actual, isProfileLocked: mocks.isProfileLocked };
 });
 
 vi.mock('node:child_process', () => ({ spawn: mocks.spawn }));
@@ -37,6 +44,8 @@ beforeEach(() => {
   mocks.spawn.mockClear();
   mocks.unref.mockClear();
   mocks.on.mockClear();
+  mocks.isProfileLocked.mockReset();
+  mocks.isProfileLocked.mockReturnValue(false);
 });
 
 describe('startLoginAction', () => {
@@ -47,13 +56,14 @@ describe('startLoginAction', () => {
       ok: true,
       value: {
         started: true,
-        url: 'https://www.xiaohongshu.com',
+        // The login entry, not the home feed: the feed loads for guests too.
+        url: 'https://www.xiaohongshu.com/login',
         logPath: '~/.demandx/logs/login-xiaohongshu.log',
       },
     });
     expect(mocks.spawn).toHaveBeenCalledWith(
       'pnpm',
-      ['crawl:login', 'xiaohongshu', 'https://www.xiaohongshu.com'],
+      ['crawl:login', 'xiaohongshu', 'https://www.xiaohongshu.com/login'],
       {
       cwd: process.cwd(),
       detached: true,
@@ -72,6 +82,19 @@ describe('startLoginAction', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.code).toBe('VALIDATION_FAILED');
+    expect(mocks.spawn).not.toHaveBeenCalled();
+  });
+
+  it('refuses to open a second window on a profile that is already open', async () => {
+    // The script exits quietly in that case and the button still said 「已打开」.
+    mocks.isProfileLocked.mockReturnValue(true);
+
+    const result = await startLoginAction('xiaohongshu');
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('SESSION_LOCKED');
+    expect(result.message).toContain('关闭旧窗口');
     expect(mocks.spawn).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Badge } from '@/components/ui/badge';
@@ -51,7 +51,7 @@ export function PlatformCard({ status: initialStatus, loginUrl }: PlatformCardPr
   const [checking, setChecking] = useState(false);
   const [login, setLogin] = useState<LoginCheck | null>(null);
 
-  async function check(): Promise<void> {
+  const check = useCallback(async (): Promise<void> => {
     setChecking(true);
     setLogin(null);
     try {
@@ -61,7 +61,7 @@ export function PlatformCard({ status: initialStatus, loginUrl }: PlatformCardPr
     } finally {
       setChecking(false);
     }
-  }
+  }, [platform]);
 
   async function start() {
     setMessage(null);
@@ -82,26 +82,39 @@ export function PlatformCard({ status: initialStatus, loginUrl }: PlatformCardPr
 
     let polls = 0;
     let cancelled = false;
+    let sawWindow = false;
+    const startedAt = Date.now();
+
     const timer = setInterval(() => {
       polls += 1;
       void (async () => {
         const result = await getSessionStatusAction(platform);
         if (cancelled) return;
+        if (!result.ok) return;
 
-        if (result.ok) {
-          setStatus(result.value);
-          if (result.value.state === 'active') {
+        setStatus(result.value);
+        // The lock is the only proof the window exists; the directory mtime
+        // changes the moment Chrome launches, which is why this used to say
+        // 「可以关闭登录窗口」 before anything was logged in.
+        if (result.value.locked) {
+          sawWindow = true;
+          setMessage('登录窗口进行中，完成登录后关闭窗口即可。');
+          return;
+        }
+
+        const touched = result.value.lastUsedAt !== null && result.value.lastUsedAt.getTime() >= startedAt;
+        if (!sawWindow && !touched) {
+          if (polls >= MAX_POLLS) {
             setPending(false);
-            setMessage('已检测到会话目录更新，可以关闭登录窗口。');
-            toast.success(`${label} 会话目录已更新`);
-            return;
+            setMessage('没有检测到登录窗口，也没有新的会话写入；请确认窗口是否打开。');
           }
+          return;
         }
 
-        if (polls >= MAX_POLLS) {
-          setPending(false);
-          setMessage('未检测到会话更新，请刷新页面查看。');
-        }
+        // Window is gone: the verdict comes from the cookies, not from mtime.
+        setPending(false);
+        setMessage(null);
+        await check();
       })();
     }, POLL_INTERVAL_MS);
 
@@ -109,7 +122,7 @@ export function PlatformCard({ status: initialStatus, loginUrl }: PlatformCardPr
       cancelled = true;
       clearInterval(timer);
     };
-  }, [pending, platform, label]);
+  }, [pending, platform, label, check]);
 
   return (
     <li className="flex flex-col gap-2 rounded-xl border border-border bg-surface p-4 shadow-sm">
@@ -137,7 +150,10 @@ export function PlatformCard({ status: initialStatus, loginUrl }: PlatformCardPr
           size="sm"
           variant="ghost"
           onClick={() => void check()}
-          disabled={checking}
+          // Checking while the window owns the profile means a second Chrome on
+          // the same --user-data-dir; the answer would be a guess.
+          disabled={checking || status.locked}
+          title={status.locked ? '登录窗口还开着，关闭后再检测' : undefined}
         >
           {checking ? '检测中…' : '检测登录'}
         </Button>
@@ -168,7 +184,9 @@ export function PlatformCard({ status: initialStatus, loginUrl }: PlatformCardPr
           {login.state === 'logged-in'
             ? `已登录（cookie：${login.found.join(', ')}）`
             : login.state === 'logged-out'
-              ? '未检测到登录 cookie，需要重新登录'
+              ? login.seen !== undefined && login.seen.length > 0
+                ? `未检测到登录 cookie，档案里只有访客 cookie（${login.seen.slice(0, 4).join(', ')}）：说明窗口打开过但没有完成登录`
+                : '未检测到任何该站点的 cookie：登录窗口没有真正打开过这个网站'
               : `无法检测：${login.message ?? '浏览器配置被占用'}`}
         </p>
       ) : null}

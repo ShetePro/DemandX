@@ -39,6 +39,7 @@ async function readSessions(): Promise<{ sessions: SessionStatus[]; errors: stri
           state: 'missing' as const,
           profileDir: platformProfileDir(platform),
           lastUsedAt: null,
+          locked: false,
         };
       }
     }),

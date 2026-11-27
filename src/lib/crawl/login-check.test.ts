@@ -2,11 +2,16 @@ import { describe, expect, it } from 'vitest';
 
 import { detectLogin, type LoginContextLike } from './login-check';
 
-function context(cookies: string[]): LoginContextLike & { closed: boolean } {
+function context(
+  cookies: string[] | { name: string; domain?: string }[],
+): LoginContextLike & { closed: boolean } {
+  const list = cookies.map((item) =>
+    typeof item === 'string' ? { name: item, value: 'secret' } : { ...item, value: 'secret' },
+  );
   const state = {
     closed: false,
     async cookies() {
-      return cookies.map((name) => ({ name, value: 'secret' }));
+      return list;
     },
     async close() {
       state.closed = true;
@@ -45,5 +50,48 @@ describe('detectLogin', () => {
   it('refuses a platform without a cookie rule', async () => {
     const result = await detectLogin('/tmp/profile', 'example', async () => context([]));
     expect(result.state).toBe('unknown');
+  });
+
+  it('refuses to launch while the login window still owns the profile', async () => {
+    // Live: the operator clicks 检测 while the window is open; a second Chrome
+    // on one --user-data-dir is how a session gets clobbered.
+    let launched = false;
+    const result = await detectLogin(
+      '/tmp/profile',
+      'xiaohongshu',
+      async () => {
+        launched = true;
+        return context(['web_session']);
+      },
+      () => true,
+    );
+
+    expect(result.state).toBe('unknown');
+    expect(result.message).toContain('关闭窗口');
+    expect(launched).toBe(false);
+  });
+
+  it('reports the visitor cookies it did see, so "visited but logged out" is visible', async () => {
+    const result = await detectLogin('/tmp/profile', 'xiaohongshu', async () =>
+      context([
+        { name: 'a1', domain: '.xiaohongshu.com' },
+        { name: 'webId', domain: '.xiaohongshu.com' },
+        { name: 'acw_tc', domain: 'so.xiaohongshu.com' },
+        { name: 'other', domain: '.example.com' },
+      ]),
+    );
+
+    expect(result.state).toBe('logged-out');
+    expect(result.found).toEqual([]);
+    expect(result.seen).toEqual(['a1', 'webId', 'acw_tc']);
+  });
+
+  it('reports an empty seen list when the profile holds no cookie for the site', async () => {
+    const result = await detectLogin('/tmp/profile', 'xiaohongshu', async () => context([]));
+
+    // Nothing at all: the window never opened this site, which is a different
+    // fix from "opened it as a guest".
+    expect(result.state).toBe('logged-out');
+    expect(result.seen).toEqual([]);
   });
 });

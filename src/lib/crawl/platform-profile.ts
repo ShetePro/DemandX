@@ -109,9 +109,15 @@ export function isProfileLocked(profileDir: string): boolean {
   return false;
 }
 
+/**
+ * Where the login window opens. A platform's *login entry*, not its home page:
+ * the home feed loads for guests too, so the operator could browse for minutes,
+ * close the window, and still have no session — measured on 小红书, whose /explore
+ * renders without ever setting `a1`/`web_session` when it decides to challenge.
+ */
 export const PLATFORM_LOGIN_URLS: Readonly<Record<string, string>> = {
-  xiaohongshu: 'https://www.xiaohongshu.com',
-  douyin: 'https://www.douyin.com',
-  zhihu: 'https://www.zhihu.com',
-  twitter: 'https://x.com',
+  xiaohongshu: 'https://www.xiaohongshu.com/login',
+  douyin: 'https://www.douyin.com/?recommend=1',
+  zhihu: 'https://www.zhihu.com/signin',
+  twitter: 'https://x.com/i/flow/login',
 };

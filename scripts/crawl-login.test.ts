@@ -38,7 +38,9 @@ describe('resolveLoginTarget', () => {
 describe('loginUrlFor', () => {
   it('defaults to the platform login page when no URL is given', () => {
     const target = resolveLoginTarget(['xiaohongshu'], '/home/lin');
-    expect(loginUrlFor(target)).toBe('https://www.xiaohongshu.com');
+    // The login entry, not the home feed: /explore renders for guests and the
+    // operator can browse, close the window, and still have no session.
+    expect(loginUrlFor(target)).toBe('https://www.xiaohongshu.com/login');
   });
 
   it('keeps an explicit URL', () => {

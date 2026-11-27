@@ -2,7 +2,7 @@ import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-import { browserRoot } from './platform-profile';
+import { browserRoot, isProfileLocked } from './platform-profile';
 
 /** Platforms the crawl settings page offers a login button for. */
 export const PLATFORMS = ['xiaohongshu', 'douyin', 'zhihu', 'twitter'] as const;
@@ -26,6 +26,12 @@ export interface SessionStatus {
   /** `~/.demandx/browser/<platform>`, outside the repository. */
   profileDir: string;
   lastUsedAt: Date | null;
+  /**
+   * True while a browser holds this profile (the login window). The mtime only
+   * says "something touched the directory" — a launch alone does that — so the
+   * UI needs the lock to know when the window actually closed.
+   */
+  locked: boolean;
 }
 
 /** Directory names must not escape the browser root. */
@@ -67,18 +73,24 @@ export async function readSessionStatus(
     info = await stat(profileDir);
   } catch (error) {
     if (isMissing(error)) {
-      return { platform, state: 'missing', profileDir, lastUsedAt: null };
+      return { platform, state: 'missing', profileDir, lastUsedAt: null, locked: false };
     }
     throw error;
   }
 
   if (!info.isDirectory()) {
-    return { platform, state: 'missing', profileDir, lastUsedAt: null };
+    return { platform, state: 'missing', profileDir, lastUsedAt: null, locked: false };
   }
 
   const lastUsedAt = info.mtime;
   const ageMs = now.getTime() - lastUsedAt.getTime();
   // A future mtime (clock skew, restored backup) is still a recent touch.
   const fresh = ageMs <= maxAgeDays * DAY_MS;
-  return { platform, state: fresh ? 'active' : 'stale', profileDir, lastUsedAt };
+  return {
+    platform,
+    state: fresh ? 'active' : 'stale',
+    profileDir,
+    lastUsedAt,
+    locked: isProfileLocked(profileDir),
+  };
 }

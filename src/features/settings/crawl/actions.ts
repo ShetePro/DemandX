@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
-import { PLATFORM_LOGIN_URLS } from '@/lib/crawl/platform-profile';
+import { isProfileLocked, PLATFORM_LOGIN_URLS } from '@/lib/crawl/platform-profile';
 import { detectLogin, type LoginCheck } from '@/lib/crawl/login-check';
 import {
   platformProfileDir,
@@ -25,7 +25,12 @@ import {
 const CRAWL_PATH = '/settings/crawl';
 
 export type CrawlErrorCode =
-  'VALIDATION_FAILED' | 'STORAGE_FAILED' | 'INVALID_INPUT' | 'SPAWN_FAILED' | 'SESSION_READ_FAILED';
+  | 'VALIDATION_FAILED'
+  | 'STORAGE_FAILED'
+  | 'INVALID_INPUT'
+  | 'SPAWN_FAILED'
+  | 'SESSION_READ_FAILED'
+  | 'SESSION_LOCKED';
 
 export type CrawlActionResult<T> =
   { ok: true; value: T } | { ok: false; code: CrawlErrorCode; message: string };
@@ -64,6 +69,15 @@ export async function startLoginAction(
 ): Promise<CrawlActionResult<{ started: true; url: string | null; logPath: string }>> {
   const parsed = platformSchema.safeParse(platform);
   if (!parsed.success) return failure('VALIDATION_FAILED', formatIssues(parsed.error));
+
+  // The script refuses to launch while another window owns the profile, and it
+  // does so in a log file nobody reads. Say it here, where the button is.
+  if (isProfileLocked(platformProfileDir(parsed.data))) {
+    return failure(
+      'SESSION_LOCKED',
+      '该平台的登录窗口还开着：请先关闭旧窗口，再点「重新登录」。',
+    );
+  }
 
   const url = PLATFORM_LOGIN_URLS[parsed.data] ?? null;
 
