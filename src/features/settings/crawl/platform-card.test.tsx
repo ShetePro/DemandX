@@ -103,4 +103,33 @@ describe('PlatformCard login polling', () => {
     expect(screen.queryByText(/登录窗口进行中/)).toBeNull();
     expect(mocks.checkLoginAction).not.toHaveBeenCalled();
   });
+
+  it('flips to 已登录 while the window is still open, from the cookie store', async () => {
+    // Live: douyin was logged in but the card sat at 等待登录 until the window
+    // closed. Reading the store mid-session is what makes this immediate.
+    mocks.startLoginAction.mockResolvedValue({ ok: true, value: { started: true } });
+    mocks.getSessionStatusAction.mockResolvedValue({
+      ok: true,
+      value: { ...STATUS, platform: 'douyin', locked: true },
+    });
+    mocks.checkLoginAction.mockResolvedValue({
+      ok: true,
+      value: {
+        platform: 'douyin',
+        state: 'logged-in',
+        found: ['sessionid'],
+        source: 'profile-db',
+      },
+    });
+
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    render(<PlatformCard status={{ ...STATUS, platform: 'douyin' }} />);
+
+    await user.click(screen.getByRole('button', { name: '重新登录' }));
+    await vi.advanceTimersByTimeAsync(3_000);
+
+    expect(await screen.findByText(/已登录（cookie：sessionid）/)).toBeTruthy();
+    expect(await screen.findByText(/可以关闭登录窗口了/)).toBeTruthy();
+    expect(screen.queryByText(/等待登录/)).toBeNull();
+  });
 });

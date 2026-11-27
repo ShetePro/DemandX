@@ -32,6 +32,8 @@ const MAX_POLLS = 200;
 
 export interface PlatformCardProps {
   status: SessionStatus;
+  /** Verdict from the cookie store, rendered before any click. */
+  initialLogin?: LoginCheck | null;
   /** Direct link, used when the spawned browser window cannot open. */
   loginUrl?: string | undefined;
 }
@@ -41,7 +43,11 @@ export interface PlatformCardProps {
  * "recently active" deliberately does not claim "logged in", because a
  * directory can be touched by a launch that never completed a login.
  */
-export function PlatformCard({ status: initialStatus, loginUrl }: PlatformCardProps) {
+export function PlatformCard({
+  status: initialStatus,
+  initialLogin = null,
+  loginUrl,
+}: PlatformCardProps) {
   const { platform } = initialStatus;
   const label = PLATFORM_LABELS[platform] ?? platform;
 
@@ -49,15 +55,17 @@ export function PlatformCard({ status: initialStatus, loginUrl }: PlatformCardPr
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
-  const [login, setLogin] = useState<LoginCheck | null>(null);
+  const [login, setLogin] = useState<LoginCheck | null>(initialLogin);
 
-  const check = useCallback(async (): Promise<void> => {
+  const check = useCallback(async (): Promise<LoginCheck | null> => {
     setChecking(true);
-    setLogin(null);
     try {
       const result = await checkLoginAction(platform);
-      if (result.ok) setLogin(result.value);
-      else setLogin({ platform, state: 'unknown', found: [], message: result.message });
+      const value: LoginCheck = result.ok
+        ? result.value
+        : { platform, state: 'unknown', found: [], message: result.message };
+      setLogin(value);
+      return value;
     } finally {
       setChecking(false);
     }
@@ -98,7 +106,21 @@ export function PlatformCard({ status: initialStatus, loginUrl }: PlatformCardPr
         // 「可以关闭登录窗口」 before anything was logged in.
         if (result.value.locked) {
           sawWindow = true;
-          setMessage('登录窗口进行中，完成登录后关闭窗口即可。');
+          // A cookie-store read works mid-session, so the card can flip to
+          // 已登录 the moment the session lands instead of waiting for a window
+          // the operator has no reason to close yet. A browser-based check
+          // cannot run here — don't hammer it every 3s.
+          const live = await check();
+          if (live?.source !== 'profile-db') {
+            setMessage('登录窗口进行中，完成登录后关闭窗口即可。');
+            return;
+          }
+          if (live.state === 'logged-in') {
+            setPending(false);
+            setMessage('已检测到登录凭据，现在可以关闭登录窗口了。');
+            return;
+          }
+          setMessage('登录窗口进行中：完成登录后这里会自动变成「已登录」。');
           return;
         }
 

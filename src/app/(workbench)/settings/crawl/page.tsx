@@ -4,6 +4,7 @@ import { HumanQueue } from '@/features/settings/crawl/human-queue';
 import { PlatformUsageTable } from '@/features/settings/crawl/platform-usage-table';
 import { LimitsForm } from '@/features/settings/crawl/limits-form';
 import { PlatformCard } from '@/features/settings/crawl/platform-card';
+import { peekLogin, type LoginCheck } from '@/lib/crawl/login-check';
 import { PLATFORM_LOGIN_URLS } from '@/lib/crawl/platform-profile';
 import { PLATFORM_LABELS } from '@/features/settings/crawl/platforms';
 import { getCrawlSettingsAction } from '@/features/settings/crawl/actions';
@@ -25,12 +26,18 @@ export const dynamic = 'force-dynamic';
  * state. A failed session read still renders the card as `missing` and the
  * reason is listed above the grid, never swallowed.
  */
-async function readSessions(): Promise<{ sessions: SessionStatus[]; errors: string[] }> {
+/** A card renders the cookie verdict immediately, not only after a click. */
+export type SessionCard = SessionStatus & { login: LoginCheck | null };
+
+async function readSessions(): Promise<{ sessions: SessionCard[]; errors: string[] }> {
   const errors: string[] = [];
   const sessions = await Promise.all(
     PLATFORMS.map(async (platform) => {
       try {
-        return await readSessionStatus(platform);
+        const status = await readSessionStatus(platform);
+        // Store-only: a page render must never launch Chrome.
+        const login = await peekLogin(status.profileDir, platform).catch(() => null);
+        return { ...status, login };
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         errors.push(`${platform}: ${message}`);
@@ -40,6 +47,7 @@ async function readSessions(): Promise<{ sessions: SessionStatus[]; errors: stri
           profileDir: platformProfileDir(platform),
           lastUsedAt: null,
           locked: false,
+          login: null,
         };
       }
     }),
@@ -94,7 +102,7 @@ export default async function CrawlSettingsPage() {
               平台会话
             </h2>
             <p className="mt-0.5 text-[11px] text-muted">
-              目录时间只表示最近使用；点「检测登录」会用无头浏览器读取 cookie 名称（不读值）判断是否登录。
+              状态按 profile 里的 cookie 名称判定（不读值）：页面加载即给出结论，登录窗口开着时同样有效。
             </p>
           </div>
           <ul className="flex flex-col gap-3">
@@ -102,6 +110,7 @@ export default async function CrawlSettingsPage() {
               <PlatformCard
                 key={status.platform}
                 status={status}
+                initialLogin={status.login}
                 loginUrl={PLATFORM_LOGIN_URLS[status.platform]}
               />
             ))}

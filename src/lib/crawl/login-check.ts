@@ -1,3 +1,4 @@
+import { readCookieNames, type CookieRow } from './cookie-store';
 import { isProfileLocked } from './platform-profile';
 
 /**
@@ -27,6 +28,9 @@ const PLATFORM_COOKIE_DOMAIN: Readonly<Record<string, string>> = {
 
 export type LoginState = 'logged-in' | 'logged-out' | 'unknown';
 
+/** How an answer was obtained; the UI uses it to decide whether to poll again. */
+export type LoginCheckSource = 'profile-db' | 'browser';
+
 export interface LoginCheck {
   platform: string;
   state: LoginState;
@@ -37,7 +41,13 @@ export interface LoginCheck {
    * an empty `found` means the site was never rendered in this profile.
    */
   seen?: string[];
-  /** Set when the profile could not be opened (e.g. the login window owns it). */
+  /**
+   * `profile-db` is a read-only query of the cookie store and works while the
+   * login window is open; `browser` opens the profile and can only run once the
+   * window closed.
+   */
+  source?: LoginCheckSource;
+  /** Set when neither path could answer (locked profile, no readable store). */
   message?: string;
 }
 
@@ -54,6 +64,15 @@ export interface LoginContextLike {
 }
 
 export type LaunchForLoginCheck = (profileDir: string) => Promise<LoginContextLike>;
+
+export interface DetectLoginOptions {
+  /** Injected in tests. */
+  launch?: LaunchForLoginCheck;
+  /** Injected in tests; production reads the profile's SQLite store. */
+  readCookies?: (profileDir: string) => Promise<CookieRow[] | null>;
+  /** Injected in tests; production probes Chrome's SingletonLock. */
+  isLocked?: (profileDir: string) => boolean;
+}
 
 async function launchHeadless(profileDir: string): Promise<LoginContextLike> {
   const { chromium } = await import('@playwright/test');
@@ -73,27 +92,75 @@ async function launchHeadless(profileDir: string): Promise<LoginContextLike> {
   }
 }
 
+/** Decide from names alone; shared by the DB read and the browser read. */
+function classify(
+  platform: string,
+  cookies: readonly { name: string; domain?: string }[],
+  source: LoginCheckSource,
+): LoginCheck {
+  const expected = AUTH_COOKIE_NAMES[platform] ?? [];
+  const names = new Set(cookies.map((cookie) => cookie.name));
+  const found = expected.filter((name) => names.has(name));
+  const domain = PLATFORM_COOKIE_DOMAIN[platform];
+  const seen = [
+    ...new Set(
+      cookies
+        .filter((cookie) => {
+          if (found.includes(cookie.name)) return false;
+          if (cookie.domain === undefined || domain === undefined) return false;
+          const host = cookie.domain.replace(/^\./, '');
+          return host === domain || host.endsWith(`.${domain}`) || domain.endsWith(`.${host}`);
+        })
+        .map((cookie) => cookie.name),
+    ),
+  ];
+  return {
+    platform,
+    state: found.length > 0 ? 'logged-in' : 'logged-out',
+    found,
+    seen,
+    source,
+  };
+}
+
 /**
- * A profile already open elsewhere cannot be checked safely: two Chrome
- * processes on one `--user-data-dir` is how a session gets clobbered, and the
- * operator is most likely to click 检测 while the login window is still open.
+ * Real login state.
+ *
+ * Prefers a read-only query of the profile's SQLite cookie store: it is instant,
+ * has no side effects, and keeps working while the login window is open — the
+ * moment the operator actually wants the answer. Only when that store cannot be
+ * read does it open the profile in a headless browser, which must not happen
+ * while another Chrome owns the profile (two processes on one
+ * `--user-data-dir` is how a session gets clobbered).
  */
 export async function detectLogin(
   profileDir: string,
   platform: string,
-  launch: LaunchForLoginCheck = launchHeadless,
-  isLocked: (dir: string) => boolean = isProfileLocked,
+  options: DetectLoginOptions = {},
 ): Promise<LoginCheck> {
-  const expected = AUTH_COOKIE_NAMES[platform];
-  if (expected === undefined) {
+  if (AUTH_COOKIE_NAMES[platform] === undefined) {
     return { platform, state: 'unknown', found: [], message: '没有该平台的登录判定规则' };
   }
+
+  const readCookies = options.readCookies ?? readCookieNames;
+  const isLocked = options.isLocked ?? isProfileLocked;
+  const launch = options.launch ?? launchHeadless;
+
+  const rows = await readCookies(profileDir).catch(() => null);
+  if (rows !== null) {
+    return classify(
+      platform,
+      rows.map((row) => ({ name: row.name, domain: row.host })),
+      'profile-db',
+    );
+  }
+
   if (isLocked(profileDir)) {
     return {
       platform,
       state: 'unknown',
       found: [],
-      message: '登录窗口还开着：请关闭窗口后再检测',
+      message: '登录窗口还开着，且无法直接读取 cookie 库：关闭窗口后再检测',
     };
   }
 
@@ -106,27 +173,7 @@ export async function detectLogin(
       }),
     ]);
     const cookies = await context.cookies();
-    const names = new Set(cookies.map((cookie) => cookie.name));
-    const found = expected.filter((name) => names.has(name));
-    const domain = PLATFORM_COOKIE_DOMAIN[platform];
-    const seen = [
-      ...new Set(
-        cookies
-          .filter((cookie) => {
-            if (found.includes(cookie.name)) return false;
-            if (cookie.domain === undefined || domain === undefined) return false;
-            const host = cookie.domain.replace(/^\./, '');
-            return host === domain || host.endsWith(`.${domain}`) || domain.endsWith(`.${host}`);
-          })
-          .map((cookie) => cookie.name),
-      ),
-    ];
-    return {
-      platform,
-      state: found.length > 0 ? 'logged-in' : 'logged-out',
-      found,
-      seen,
-    };
+    return classify(platform, cookies, 'browser');
   } catch (error) {
     return {
       platform,
@@ -137,4 +184,23 @@ export async function detectLogin(
   } finally {
     await context?.close().catch(() => undefined);
   }
+}
+
+/**
+ * Cookie-store-only peek: same verdict as `detectLogin` when the store is
+ * readable, `null` otherwise. Never opens a browser, so it is safe to run while
+ * rendering a page (a page load must not start Chrome).
+ */
+export async function peekLogin(
+  profileDir: string,
+  platform: string,
+): Promise<LoginCheck | null> {
+  if (AUTH_COOKIE_NAMES[platform] === undefined) return null;
+  const rows = await readCookieNames(profileDir).catch(() => null);
+  if (rows === null) return null;
+  return classify(
+    platform,
+    rows.map((row) => ({ name: row.name, domain: row.host })),
+    'profile-db',
+  );
 }

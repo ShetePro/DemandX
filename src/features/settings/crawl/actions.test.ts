@@ -14,7 +14,12 @@ vi.mock('@/lib/crawl/platform-profile', async (importOriginal) => {
   return { ...actual, isProfileLocked: mocks.isProfileLocked };
 });
 
-vi.mock('node:child_process', () => ({ spawn: mocks.spawn }));
+// `cookie-store` imports `execFile` through the same module; keep it real so a
+// partial mock does not break an unrelated import path.
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  return { ...actual, spawn: mocks.spawn };
+});
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 
