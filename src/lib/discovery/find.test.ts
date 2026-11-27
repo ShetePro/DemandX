@@ -395,11 +395,13 @@ describe('findOpportunities', () => {
       } as unknown as LlmPort,
     });
 
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.message).toContain('没有给出任何方向');
-    expect(result.message).not.toContain('缺少必需字段');
-    expect(result.message).toContain('/settings/llm');
+    // A result, not a failure: the deck renders an empty state with this line
+    // and keeps the collected snippets, instead of a red provider error.
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.opportunities).toEqual([]);
+    expect(result.value.sources).toHaveLength(5);
+    expect(result.value.noDirections).toContain('没有找到能通过校验的方向');
   });
 
   it('stops asking for model output once the scan budget is gone', async () => {
@@ -757,5 +759,92 @@ describe('findOpportunities', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.message).toMatch(/模型|预算/);
+  });
+
+  it('caps the output of an analysis call', async () => {
+    // Measured: uncapped, the model wrote 8562 tokens for a 1–2 idea answer and
+    // hit the 120s ceiling; capped at 2k the same call finished in 31s.
+    const seen: (number | undefined)[] = [];
+    const llm = {
+      async text(_prompt: unknown, options: { maxOutputTokens?: number }) {
+        seen.push(options.maxOutputTokens);
+        return {
+          ok: true as const,
+          value: {
+            text: JSON.stringify({ opportunities: [OPPORTUNITY] }),
+            used: STUB_USED,
+            usage: { in: 1, out: 1 },
+          },
+        };
+      },
+      async structured() {
+        throw new Error('unused');
+      },
+    } as unknown as LlmPort;
+
+    await findOpportunities({
+      searchPorts: [port('ddg', [hit(1), hit(2), hit(3)])],
+      queries: ['库存 同步'],
+      llm,
+      plan: {
+        angles: ['库存与订单', '对账与收款'],
+        queries: [{ query: '库存 同步', angle: '库存与订单', language: 'zh' }],
+        rationale: 'test',
+        strategy: 'planned',
+      },
+    });
+
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((cap) => typeof cap === 'number' && cap > 0 && cap <= 6_000)).toBe(true);
+  });
+
+  it('retries without the output cap when a capped answer comes back empty', async () => {
+    // A reasoning model can spend the whole cap thinking and return empty
+    // `content`; live, both chain items failed that way at cap=1600 while the
+    // same prompt answered uncapped in 6s.
+    const caps: (number | undefined)[] = [];
+    const llm = {
+      async text(_prompt: unknown, options: { maxOutputTokens?: number }) {
+        caps.push(options.maxOutputTokens);
+        if (options.maxOutputTokens !== undefined) {
+          // What the chain actually reports when the adapter got empty content.
+          return {
+            ok: false as const,
+            code: 'LLM_UNAVAILABLE',
+            message: '所有 provider 均失败（bulk）：stub#m: empty',
+          };
+        }
+        return {
+          ok: true as const,
+          value: {
+            text: JSON.stringify({ opportunities: [{ ...OPPORTUNITY, angle: '库存与订单' }] }),
+            used: STUB_USED,
+            usage: { in: 1, out: 1 },
+          },
+        };
+      },
+      async structured() {
+        throw new Error('unused');
+      },
+    } as unknown as LlmPort;
+
+    const result = await findOpportunities({
+      searchPorts: [port('ddg', [hit(1), hit(2), hit(3)])],
+      queries: ['库存 同步'],
+      llm,
+      plan: {
+        angles: ['库存与订单', '对账与收款'],
+        queries: [{ query: '库存 同步', angle: '库存与订单', language: 'zh' }],
+        rationale: 'test',
+        strategy: 'planned',
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.opportunities[0]?.angle).toBe('库存与订单');
+    // First attempt capped, second attempt (the retry) not capped.
+    expect(caps[0]).toBeGreaterThan(0);
+    expect(caps).toContain(undefined);
   });
 });

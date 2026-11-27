@@ -124,6 +124,11 @@ export interface DiscoveryResult {
   /** Snippets actually shown to the model; the UI lists them as provenance. */
   sources: DiscoverySource[];
   opportunities: Opportunity[];
+  /**
+   * Set when the model answered with zero ideas: a result, not an error. The
+   * deck shows this line instead of the red failure panel.
+   */
+  noDirections?: string;
   /** Angles the scan was planned around. */
   angles: string[];
   /**

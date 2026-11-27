@@ -597,6 +597,15 @@ function Results({
         <Stat label="分析模型" value={result.model} />
       </section>
 
+      {result.noDirections !== undefined ? (
+        <p
+          role="status"
+          className="rounded-xl border border-border bg-surface-2/40 px-4 py-3 text-[12.5px] leading-5 text-muted"
+        >
+          {result.noDirections}（已采集的 {result.sources.length} 条片段仍保留在下方，可展开查看。）
+        </p>
+      ) : null}
+
       <ul className="grid gap-4 xl:grid-cols-2">
         {result.opportunities.map((opportunity, index) => (
           <li key={`${opportunity.title}-${opportunity.evidence[0]?.url ?? index}`}>

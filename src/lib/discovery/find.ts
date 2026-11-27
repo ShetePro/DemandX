@@ -54,6 +54,22 @@ const PER_ANGLE_TIMEOUT_MS = 120_000;
 /** At least this much time must remain to start another model call. */
 const MIN_MODEL_SLICE_MS = 5_000;
 
+/**
+ * Output ceilings for the analysis calls.
+ *
+ * The prompt asks for 1–2 ideas per angle and 3–5 overall; each idea is ~200
+ * tokens of JSON. Without a cap this model wrote 8.5k tokens of prose and
+ * timed out at 120s, while the same call capped at 2k finished in 31s
+ * (measured).
+ *
+ * The caps are deliberately far above the JSON's size: a reasoning model spends
+ * part of this budget thinking, and a cap tight enough to bite there returns
+ * *empty content* rather than a short answer. 1.6k was too small in a live run
+ * (both chain items answered "empty"); there is also an uncapped retry below.
+ */
+const PER_ANGLE_MAX_OUTPUT_TOKENS = 4_000;
+const SINGLE_PROMPT_MAX_OUTPUT_TOKENS = 6_000;
+
 export type DiscoveryPorts = {
   /** Scraped engines and the keyed fallback, already ordered by preference. */
   searchPorts: readonly SearchPort[];
@@ -92,6 +108,11 @@ export interface DiscoveryIssue {
 export interface DiscoveryValue {
   sources: DiscoverySource[];
   opportunities: Opportunity[];
+  /**
+   * Set when the model answered with zero ideas. The deck renders an empty
+   * state with this line; it is a result, not an error.
+   */
+  noDirections?: string;
   /** Platforms that returned nothing for a fixable reason. */
   socialIssues: DiscoveryIssue[];
   /** True when the returned ideas had to be shipped without a paid signal. */
@@ -260,18 +281,35 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
     timeoutMs: number,
     maxItems?: number,
     race?: boolean,
+    maxOutputTokens?: number,
   ) {
     try {
       // Text rather than `structured`: several OpenAI-compatible providers
       // hang or ignore `response_format` here, while the prompt already spells
       // out the exact JSON object. Parse and validate locally instead.
-      const result = await deps.llm.text(prompt, {
-        profile: 'bulk',
-        timeoutMs,
-        signal,
-        ...(maxItems === undefined ? {} : { maxItems }),
-        ...(race === true ? { race: true } : {}),
-      });
+      const ask = (cap: number | undefined) =>
+        deps.llm.text(prompt, {
+          profile: 'bulk',
+          timeoutMs,
+          signal,
+          ...(maxItems === undefined ? {} : { maxItems }),
+          ...(race === true ? { race: true } : {}),
+          // Measured: unbounded, this model wrote 8.5k tokens for a 1–2 idea
+          // answer and blew the 120s ceiling; capped at 2k the same call
+          // finishes in 31s. The schema already bounds the ideas, so the cap
+          // only removes prose the parser would have thrown away.
+          ...(cap === undefined ? {} : { maxOutputTokens: cap }),
+        });
+
+      let result = await ask(maxOutputTokens);
+      // A reasoning model can spend the whole cap thinking and then return an
+      // empty `content` — measured live, both chain items came back `empty`
+      // while the same prompt answered in 6s uncapped. Retry once without the
+      // cap rather than reporting a provider failure the provider never had.
+      if (!result.ok && maxOutputTokens !== undefined && /\bempty\b/i.test(result.message)) {
+        scanLog(`capped answer came back empty (cap=${maxOutputTokens}); retrying uncapped`);
+        result = await ask(undefined);
+      }
       if (!result.ok) return result;
       const parsed = parseJsonObject(result.value.text);
       if (parsed === null) {
@@ -354,6 +392,7 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
           // wait for the slow one every time.
           undefined,
           true,
+          PER_ANGLE_MAX_OUTPUT_TOKENS,
         );
         remember(result);
         if (result !== null && result.ok) {
@@ -387,7 +426,14 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
     });
     try {
       return await Promise.race([
-        askOnce(prompt, controller.signal, Math.max(MIN_MODEL_SLICE_MS, runMs - 5_000), undefined, true),
+        askOnce(
+          prompt,
+          controller.signal,
+          Math.max(MIN_MODEL_SLICE_MS, runMs - 5_000),
+          undefined,
+          true,
+          SINGLE_PROMPT_MAX_OUTPUT_TOKENS,
+        ),
         timedOut,
       ]);
     } finally {
@@ -465,17 +511,28 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
     rawIdeas = asked.value.data.opportunities;
   }
 
-  // Zero ideas is a verdict, not a parse failure: say so before the gate
-  // counters below (which would read as "0 mismatches", i.e. success).
+  // Zero ideas is a *verdict*, not a failure: the model read the snippets and
+  // found nothing worth shipping, which the schema explicitly allows. It used
+  // to be reported as INVALID_OUTPUT, so a working scan showed the same red
+  // error box as a broken provider — the operator had no way to tell "no lead
+  // this round" from "the model is down".
   if (rawIdeas.length === 0) {
     scanLog(`model=${modelLabel} returned=0 (model reported no opportunities)`);
     return {
-      ok: false,
-      code: 'INVALID_OUTPUT',
-      message:
-        `模型读完了 ${sources.length} 条片段，但没有给出任何方向（opportunities 为空）。` +
-        '这通常是模型对该格式把握不足或片段里确实没有可验证的商业线索：可在 /settings/llm 换一个更强的模型，或指定一个更具体的扫描方向后重试（已采集的片段保留在下方）。',
-      partial,
+      ok: true,
+      value: {
+        sources,
+        opportunities: [],
+        socialIssues,
+        commercialGap: false,
+        // The UI shows an empty deck with this line instead of a red error.
+        noDirections:
+          `模型读完了 ${sources.length} 条片段，没有找到能通过校验的方向。` +
+          '这通常是本轮片段里确实没有可验证的商业线索：换一个更具体的扫描方向，或下一轮再试。',
+        providers: [...providers],
+        elapsedMs: Date.now() - startedAt,
+        model: modelLabel,
+      },
     };
   }
 
