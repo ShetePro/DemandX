@@ -795,19 +795,20 @@ describe('findOpportunities', () => {
     });
 
     expect(seen.length).toBeGreaterThan(0);
-    expect(seen.every((cap) => typeof cap === 'number' && cap > 0 && cap <= 6_000)).toBe(true);
+    expect(seen.every((cap) => typeof cap === 'number' && cap > 0 && cap <= 12_000)).toBe(true);
   });
 
-  it('retries without the output cap when a capped answer comes back empty', async () => {
-    // A reasoning model can spend the whole cap thinking and return empty
-    // `content`; live, both chain items failed that way at cap=1600 while the
-    // same prompt answered uncapped in 6s.
+  it('doubles the cap when a capped answer comes back empty', async () => {
+    // Provider `max_tokens` includes reasoning tokens: at 1.6k and 4k the model
+    // spent the budget thinking and returned `content: ""`, which surfaced as
+    // 「模型不可用」. A bigger budget fixes it; dropping the cap lets it ramble.
     const caps: (number | undefined)[] = [];
     const llm = {
       async text(_prompt: unknown, options: { maxOutputTokens?: number }) {
         caps.push(options.maxOutputTokens);
-        if (options.maxOutputTokens !== undefined) {
-          // What the chain actually reports when the adapter got empty content.
+        // The first (smaller) cap is exhausted by reasoning; the doubled cap
+        // answers. Keyed on the cap so the assertion can check it grew.
+        if (options.maxOutputTokens !== undefined && options.maxOutputTokens <= 8_000) {
           return {
             ok: false as const,
             code: 'LLM_UNAVAILABLE',
@@ -843,8 +844,138 @@ describe('findOpportunities', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.opportunities[0]?.angle).toBe('库存与订单');
-    // First attempt capped, second attempt (the retry) not capped.
-    expect(caps[0]).toBeGreaterThan(0);
-    expect(caps).toContain(undefined);
+    // The retry asked for more room than the attempt that ran out of it.
+    expect(caps.length).toBeGreaterThanOrEqual(2);
+    expect(caps[1]).toBeGreaterThan(caps[0] ?? 0);
+  });
+
+  it('retries a truncated answer with a bigger token budget', async () => {
+    // What the page showed: 「模型输出不是合法 JSON」 while the real cause was
+    // the 4k cap cutting the JSON in half — the model was following the format.
+    const typed: { cap: number | undefined; text: string }[] = [];
+    const good = JSON.stringify({ opportunities: [{ ...OPPORTUNITY, angle: '库存与订单' }] });
+    const llm = {
+      async text(_prompt: unknown, options: { maxOutputTokens?: number }) {
+        typed.push({ cap: options.maxOutputTokens, text: 'x' });
+        // First (capped) attempt: half a JSON object.
+        const truncated = typed.length === 1;
+        return {
+          ok: true as const,
+          value: {
+            text: truncated ? good.slice(0, Math.floor(good.length / 2)) : good,
+            used: STUB_USED,
+            usage: { in: 1, out: 1 },
+          },
+        };
+      },
+      async structured() {
+        throw new Error('unused');
+      },
+    } as unknown as LlmPort;
+
+    const result = await findOpportunities({
+      searchPorts: [port('ddg', [hit(1), hit(2), hit(3)])],
+      queries: ['库存 同步'],
+      llm,
+      plan: {
+        angles: ['库存与订单', '对账与收款'],
+        queries: [{ query: '库存 同步', angle: '库存与订单', language: 'zh' }],
+        rationale: 'test',
+        strategy: 'planned',
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.opportunities[0]?.angle).toBe('库存与订单');
+    // The retry asked for more room than the first attempt.
+    expect(typed.length).toBeGreaterThanOrEqual(2);
+    expect(typed[1]?.cap).toBeGreaterThan(typed[0]?.cap ?? 0);
+  });
+
+  it('retries an angle instead of failing the round on one flaky call', async () => {
+    // Measured live: 3 calls, 1 answered, and the whole round still failed. A
+    // provider that returns `empty` once must not end the scan.
+    let calls = 0;
+    const llm = {
+      async text() {
+        calls += 1;
+        if (calls === 1) {
+          return {
+            ok: false as const,
+            code: 'LLM_UNAVAILABLE',
+            message: '所有 provider 均失败（bulk）：stub#m: empty',
+          };
+        }
+        return {
+          ok: true as const,
+          value: {
+            text: JSON.stringify({ opportunities: [{ ...OPPORTUNITY, angle: '库存与订单' }] }),
+            used: STUB_USED,
+            usage: { in: 1, out: 1 },
+          },
+        };
+      },
+      async structured() {
+        throw new Error('unused');
+      },
+    } as unknown as LlmPort;
+
+    const result = await findOpportunities({
+      searchPorts: [port('ddg', [hit(1), hit(2), hit(3)])],
+      queries: ['库存 同步'],
+      llm,
+      plan: {
+        angles: ['库存与订单'],
+        queries: [{ query: '库存 同步', angle: '库存与订单', language: 'zh' }],
+        rationale: 'test',
+        strategy: 'planned',
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.opportunities).toHaveLength(1);
+  });
+
+  it('retries an angle that answered with zero ideas, then accepts the verdict', async () => {
+    // Measured: one round returned 0 ideas twice before the third call produced
+    // two, so a single empty answer is a coin flip, not a verdict.
+    let calls = 0;
+    const llm = {
+      async text() {
+        calls += 1;
+        const ideas = calls < 3 ? [] : [{ ...OPPORTUNITY, angle: '库存与订单' }];
+        return {
+          ok: true as const,
+          value: {
+            text: JSON.stringify({ opportunities: ideas }),
+            used: STUB_USED,
+            usage: { in: 1, out: 1 },
+          },
+        };
+      },
+      async structured() {
+        throw new Error('unused');
+      },
+    } as unknown as LlmPort;
+
+    const result = await findOpportunities({
+      searchPorts: [port('ddg', [hit(1), hit(2), hit(3)])],
+      queries: ['库存 同步'],
+      llm,
+      plan: {
+        angles: ['库存与订单'],
+        queries: [{ query: '库存 同步', angle: '库存与订单', language: 'zh' }],
+        rationale: 'test',
+        strategy: 'planned',
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.opportunities).toHaveLength(1);
+    // Two empty answers were retried before the third produced an idea.
+    expect(calls).toBe(3);
   });
 });

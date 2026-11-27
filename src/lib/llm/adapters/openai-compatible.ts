@@ -36,9 +36,17 @@ export async function complete(request: AdapterRequest): Promise<AdapterResult> 
   if (!outcome.ok) return outcome;
 
   const root = asRecord(outcome.body);
-  const message = asRecord(asRecord(asArray(root?.choices)[0])?.message);
+  const choice = asRecord(asArray(root?.choices)[0]);
+  const message = asRecord(choice?.message);
   const text = asString(message?.content);
   if (text === undefined || text.trim() === '') return failed('empty');
+
+  // `finish_reason: "length"` means the provider cut the answer at the token
+  // cap: the text is a *prefix*, so parsing it fails as "not valid JSON" and
+  // the operator is sent to swap a model that was working. Report it as its own
+  // reason so the caller can retry with a bigger budget instead.
+  const finish = asString(choice?.finish_reason);
+  if (finish === 'length') return failed('truncated');
 
   const usage = asRecord(root?.usage);
   return {

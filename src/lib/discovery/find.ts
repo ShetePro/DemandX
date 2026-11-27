@@ -48,8 +48,14 @@ export const MIN_SOURCES = 2;
  */
 export const DISCOVERY_LLM_TIMEOUT_MS = 260_000;
 
-/** One angle's completion; sequential so the provider answers one at a time. */
-const PER_ANGLE_TIMEOUT_MS = 120_000;
+/**
+ * One angle's completion; sequential so the provider answers one at a time.
+ *
+ * Measured call latencies for this prompt: 16–106s, with the 8k cap added on
+ * top. 120s left almost no margin, so a healthy-but-slow answer was cut and
+ * reported as a provider timeout; 180s covers the observed spread.
+ */
+const PER_ANGLE_TIMEOUT_MS = 180_000;
 
 /** At least this much time must remain to start another model call. */
 const MIN_MODEL_SLICE_MS = 5_000;
@@ -62,13 +68,25 @@ const MIN_MODEL_SLICE_MS = 5_000;
  * timed out at 120s, while the same call capped at 2k finished in 31s
  * (measured).
  *
- * The caps are deliberately far above the JSON's size: a reasoning model spends
- * part of this budget thinking, and a cap tight enough to bite there returns
- * *empty content* rather than a short answer. 1.6k was too small in a live run
- * (both chain items answered "empty"); there is also an uncapped retry below.
+ * The caps must cover *reasoning* as well as the answer: providers count
+ * `reasoning_tokens` inside `max_tokens` (measured: 148 of 277 completion
+ * tokens were reasoning). At 1.6k and even 4k the model spent the whole budget
+ * thinking and returned `content: ""`, which surfaced as 「模型不可用」 — the
+ * model was fine, our ceiling was the problem. 8k leaves room for both; a
+ * response that still comes back empty or cut is retried at double the cap.
  */
-const PER_ANGLE_MAX_OUTPUT_TOKENS = 4_000;
-const SINGLE_PROMPT_MAX_OUTPUT_TOKENS = 6_000;
+const PER_ANGLE_MAX_OUTPUT_TOKENS = 8_000;
+
+/**
+ * Tries per angle. A single attempt made a round fail on one flaky call even
+ * though another angle had answered; providers here intermittently return
+ * `empty` or 429, and one retry costs far less than a failed scan.
+ *
+ * Three, not two: measured, one round produced `returned=0` twice before the
+ * third call returned ideas — the model is genuinely inconsistent at this task.
+ */
+const ANGLE_ATTEMPTS = 3;
+const SINGLE_PROMPT_MAX_OUTPUT_TOKENS = 12_000;
 
 export type DiscoveryPorts = {
   /** Scraped engines and the keyed fallback, already ordered by preference. */
@@ -275,6 +293,15 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
     return budget.slice(clock(), { share, ceilingMs });
   }
 
+function countOf(text: string, token: string): number {
+  return text.split(token).length - 1;
+}
+
+/** Braces and brackets match up: the JSON was not cut mid-object. */
+function balanced(text: string): boolean {
+  return countOf(text, '{') === countOf(text, '}') && countOf(text, '[') === countOf(text, ']');
+}
+
   async function askOnce(
     prompt: { system: string; user: string },
     signal: AbortSignal,
@@ -301,19 +328,49 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
           ...(cap === undefined ? {} : { maxOutputTokens: cap }),
         });
 
+      // Provider `max_tokens` covers reasoning tokens too, so an exhausted
+      // budget comes back as empty `content` rather than a short answer.
+      // Doubling (not dropping the cap) keeps runaway prose bounded while
+      // giving the reasoning room it actually needs.
+      const retryCap = maxOutputTokens === undefined ? undefined : maxOutputTokens * 2;
+
       let result = await ask(maxOutputTokens);
-      // A reasoning model can spend the whole cap thinking and then return an
-      // empty `content` — measured live, both chain items came back `empty`
-      // while the same prompt answered in 6s uncapped. Retry once without the
-      // cap rather than reporting a provider failure the provider never had.
-      if (!result.ok && maxOutputTokens !== undefined && /\bempty\b/i.test(result.message)) {
-        scanLog(`capped answer came back empty (cap=${maxOutputTokens}); retrying uncapped`);
-        result = await ask(undefined);
+      if (!result.ok && retryCap !== undefined && /\bempty\b/i.test(result.message)) {
+        scanLog(`capped answer came back empty (cap=${maxOutputTokens}); retrying at ${retryCap}`);
+        result = await ask(retryCap);
       }
       if (!result.ok) return result;
-      const parsed = parseJsonObject(result.value.text);
+
+      let text = result.value.text;
+      let parsed = parseJsonObject(text);
+      // A prefix of the answer is not "the model cannot follow the format": it
+      // is our own token ceiling cutting it. `finish_reason: "length"` is the
+      // provider telling us so; unmatched brackets catch gateways that do not
+      // pass it through. Retry once with a budget large enough for the JSON
+      // instead of sending the operator to swap a model that works.
+      if (parsed === null && retryCap !== undefined) {
+        const cut = !balanced(text);
+        if (cut) {
+          scanLog(`answer cut at ${maxOutputTokens} tokens (${text.length} chars); retrying at ${retryCap}`);
+          const bigger = await ask(retryCap);
+          if (bigger.ok) {
+            result = bigger;
+            text = bigger.value.text;
+            parsed = parseJsonObject(text);
+          }
+        }
+      }
       if (parsed === null) {
-        return { ok: false as const, code: 'bad_output', message: '模型输出不是合法 JSON' };
+        // Report *why*: an answer cut at the token cap and a model that ignores
+        // the format need opposite fixes, and the generic message named only
+        // the second one.
+        return {
+          ok: false as const,
+          code: 'bad_output',
+          message: balanced(text)
+            ? `模型输出不是合法 JSON（${text.length} 字符）`
+            : `模型输出被截断（${text.length} 字符，括号不配对），不是模型不遵守格式`,
+        };
       }
       const decoded = discoverySchema.safeParse(parsed);
       if (!decoded.success) {
@@ -367,8 +424,13 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
     // The abort must not fire inside a healthy answer. `modelSlice` hands back
     // a share of what is left; a long plan phase can leave less than one model
     // answer needs, and aborting then reports a timeout the provider never had.
-    const runMs = modelSlice(0.6, DISCOVERY_LLM_TIMEOUT_MS);
+    // The whole analysis phase gets one deadline; attempts share it instead of
+    // each taking a fresh share of "what is left", which shrank to nothing when
+    // a retry was needed (measured: round 3 of a validation run died with zero
+    // ideas because every attempt saw a slice below a usable call).
+    const runMs = modelSlice(0.75, DISCOVERY_LLM_TIMEOUT_MS);
     if (runMs < MIN_MODEL_SLICE_MS) return null;
+    const phaseEnd = clock() + runMs;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), runMs);
     const queue = [...anglesToAsk.slice(0, 2)];
@@ -376,12 +438,25 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
     const models = new Set<string>();
     let succeeded = false;
 
-    async function worker(): Promise<void> {
-      for (;;) {
-        const angle = queue.shift();
-        if (angle === undefined || controller.signal.aborted) return;
-        const perAngle = modelSlice(0.35, PER_ANGLE_TIMEOUT_MS);
-        if (perAngle < MIN_MODEL_SLICE_MS) return;
+    /**
+     * One angle, up to `ANGLE_ATTEMPTS` tries.
+     *
+     * Measured live, a single attempt per angle failed the whole round while
+     * one of three calls had in fact answered: providers intermittently return
+     * `empty` (cap exhausted by reasoning) or 429. Retrying the *angle* is what
+     * turns a flaky provider into a usable scan instead of a red error.
+     */
+    async function tryAngle(angle: string): Promise<
+      { ok: true; ideas: Opportunity[]; model: string } | { ok: false } | null
+    > {
+      for (let attempt = 0; attempt < ANGLE_ATTEMPTS; attempt += 1) {
+        if (controller.signal.aborted) return null;
+        // Per attempt: the phase deadline, not a share of the remainder. An
+        // attempt that cannot get a healthy slice is not worth starting, but a
+        // later attempt must not be starved by an earlier one either.
+        const left = Math.max(0, phaseEnd - clock());
+        const perAngle = Math.min(PER_ANGLE_TIMEOUT_MS, left);
+        if (perAngle < MIN_MODEL_SLICE_MS) return null;
         const result = await askOnce(
           buildPrompt(sources, [angle], priorIdeas, undefined, angle),
           controller.signal,
@@ -396,9 +471,32 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
         );
         remember(result);
         if (result !== null && result.ok) {
+          const ideas = result.value.data.opportunities;
+          // An empty answer is not a *failure*, but it is also not an answer:
+          // measured, the same prompt returned 2 ideas on the next call. Retry
+          // while attempts remain, and accept the empty answer at the end so a
+          // genuinely empty round still reports as a verdict.
+          if (ideas.length > 0 || attempt + 1 >= ANGLE_ATTEMPTS) {
+            return { ok: true, ideas, model: result.value.used.modelId };
+          }
+          scanLog(`angle "${angle}" attempt ${attempt + 1}/${ANGLE_ATTEMPTS} returned 0 ideas; retrying`);
+          continue;
+        }
+        scanLog(`angle "${angle}" attempt ${attempt + 1}/${ANGLE_ATTEMPTS} failed`);
+      }
+      return { ok: false };
+    }
+
+    async function worker(): Promise<void> {
+      for (;;) {
+        const angle = queue.shift();
+        if (angle === undefined || controller.signal.aborted) return;
+        const outcome = await tryAngle(angle);
+        if (outcome === null) return;
+        if (outcome.ok) {
           succeeded = true;
-          models.add(result.value.used.modelId);
-          ideas.push(...result.value.data.opportunities);
+          models.add(outcome.model);
+          ideas.push(...outcome.ideas);
         }
       }
     }
@@ -417,7 +515,7 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
   async function askModel(prompt: { system: string; user: string }) {
     // The single-prompt path is also the corrective retry, so it takes the
     // larger share: it is the caller's only remaining chance this round.
-    const runMs = modelSlice(0.5, DISCOVERY_LLM_TIMEOUT_MS);
+    const runMs = modelSlice(0.75, DISCOVERY_LLM_TIMEOUT_MS);
     if (runMs < MIN_MODEL_SLICE_MS) return null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), runMs);
@@ -495,7 +593,15 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
     modelLabel = run.model;
     rawIdeas = run.ideas;
   } else {
-    const asked = await askModel(buildPrompt(sources, angles, priorIdeas));
+    // Same reasoning as `ANGLE_ATTEMPTS`: one flaky or empty call must not end
+    // the round when the next one usually answers.
+    let asked = await askModel(buildPrompt(sources, angles, priorIdeas));
+    for (let attempt = 1; attempt < ANGLE_ATTEMPTS; attempt += 1) {
+      const emptyAnswer = asked !== null && asked.ok && asked.value.data.opportunities.length === 0;
+      if (asked === null || (asked.ok && !emptyAnswer)) break;
+      scanLog(`single-prompt analysis attempt ${attempt} gave no ideas; retrying`);
+      asked = await askModel(buildPrompt(sources, angles, priorIdeas));
+    }
     if (asked === null) {
       return modelPhaseFailure(partial);
     }

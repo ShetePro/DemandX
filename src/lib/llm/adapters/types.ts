@@ -42,7 +42,13 @@ export type AdapterFailureReason =
   /** A 2xx response body was not JSON. */
   | 'malformed'
   /** A 2xx response carried no usable text. */
-  | 'empty';
+  | 'empty'
+  /**
+   * The provider stopped at the token cap (`finish_reason: "length"`). The text
+   * is a prefix of the answer, so it is not "malformed" — a bigger budget fixes
+   * it, which is a different action from swapping the model.
+   */
+  | 'truncated';
 
 export type AdapterFailure = {
   ok: false;

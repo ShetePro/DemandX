@@ -17,6 +17,8 @@ function codeFor(reason: AdapterFailureReason, status: number): string {
       return 'bad_response';
     case 'empty':
       return 'empty';
+    case 'truncated':
+      return 'truncated';
   }
 }
 

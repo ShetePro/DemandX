@@ -77,6 +77,8 @@ function describe(reason: AdapterFailureReason, status: number, detail?: string)
       return '连接失败：响应不是合法 JSON';
     case 'empty':
       return '连接失败：响应内容为空';
+    case 'truncated':
+      return '连接失败：输出被 token 上限截断';
   }
 }
 
