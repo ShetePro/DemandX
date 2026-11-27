@@ -316,18 +316,26 @@ export async function planScan(ports: PlanPorts): Promise<DiscoveryPlan> {
     if (asked !== null && asked.ok) {
       const parsed = parseJsonObject(asked.value.text);
       const decoded = parsed === null ? null : discoveryPlanSchema.safeParse(parsed);
-      if (decoded !== null && decoded.success) {
-        const plan = normalizePlan(
+      if (decoded === null) {
+        hint = '输出不是合法 JSON。请只输出那个 JSON 对象。';
+      } else if (!decoded.success) {
+        hint = `JSON 结构不对：${decoded.error.issues
+          .slice(0, 2)
+          .map((issue) => `${issue.path.join('.') || '(root)'} ${issue.message}`)
+          .join('；')}`;
+      } else {
+        const inspected = inspectPlan(
           decoded.data,
           asked.value.used.modelId,
           directions,
           avoidDomains,
         );
-        if (plan !== null) return plan;
+        if (inspected.plan !== null) return inspected.plan;
+        hint = REJECTION_HINT[inspected.rejection ?? 'too-few-queries'];
       }
       // The model answered but its plan was unusable: a second attempt with a
       // corrective hint is cheap and often fixes it. Not a provider failure.
-      hint = '上一轮的角度在同一买家领域内重复，或覆盖了最近扫描已用过的领域。请让每个角度来自不同领域，并避开已覆盖领域。';
+      scanLog(`plan attempt ${attempt + 1} rejected: ${hint}`);
       continue;
     }
 
@@ -353,12 +361,38 @@ export async function planScan(ports: PlanPorts): Promise<DiscoveryPlan> {
 }
 
 /** Dedupe + angle validation; `null` means "not usable, fall back". */
+/** Why a plan was refused; the caller turns it into a corrective prompt. */
+export type PlanRejection =
+  | 'too-few-angles'
+  | 'one-buyer-domain'
+  | 'angle-without-query'
+  | 'too-few-queries';
+
+export interface NormalizedPlan {
+  plan: DiscoveryPlan | null;
+  rejection: PlanRejection | null;
+}
+
 export function normalizePlan(
   raw: { angles: string[]; queries: { query: string; angle: string; language: 'zh' | 'en' }[]; rationale: string },
   model?: string,
   directions: readonly string[] = [],
   avoidDomains: readonly string[] = [],
 ): DiscoveryPlan | null {
+  return inspectPlan(raw, model, directions, avoidDomains).plan;
+}
+
+/**
+ * Same decision as `normalizePlan`, plus the reason. "Output invalid" alone is
+ * what made this look like a broken model for several rounds: the answer was
+ * fine, one rule rejected it, and neither the UI nor the retry hint said which.
+ */
+export function inspectPlan(
+  raw: { angles: string[]; queries: { query: string; angle: string; language: 'zh' | 'en' }[]; rationale: string },
+  model?: string,
+  directions: readonly string[] = [],
+  avoidDomains: readonly string[] = [],
+): NormalizedPlan {
   const directed = directions.length > 0;
   const angles = directed ? [...directions] : [];
   if (!directed) {
@@ -384,17 +418,24 @@ export function normalizePlan(
       }
       angles.push(angle);
     }
-    if (angles.length < 3) return null;
-    // Identical angles were deduped above, so a round is broad enough when it
-    // names three distinct labels; the buyer-domain check below only applies to
-    // rounds that actually used buyer verticals.
+    if (angles.length < 3) return { plan: null, rejection: 'too-few-angles' };
+    // "At least two distinct buyer markets" only applies to a round that is
+    // *about* buyer verticals. A round of software themes is several valid
+    // directions on its own, and an angle the taxonomy does not know
+    // (浏览器扩展) must not turn that into a rejection: measured, exactly that
+    // discarded a correct five-angle plan and fell back to the static pool.
     const buyerDomains = new Set(
       angles
         .map((angle) => domainOf(angle))
         .filter((domain): domain is string => domain !== null && !isThemeDomain(domain)),
     );
-    const usesOnlyThemes = angles.every((angle) => isThemeDomain(domainOf(angle)));
-    if (!usesOnlyThemes && buyerDomains.size < 2) return null;
+    const buyerAngles = angles.filter((angle) => {
+      const domain = domainOf(angle);
+      return domain !== null && !isThemeDomain(domain);
+    });
+    if (buyerAngles.length > 0 && buyerDomains.size < 2) {
+      return { plan: null, rejection: 'one-buyer-domain' };
+    }
   }
 
   const seen = new Set<string>();
@@ -415,21 +456,76 @@ export function normalizePlan(
   });
 
   // One broad query per angle is enough now: a scan searches them one by one,
-  // so six long phrases per round would spend the whole deadline in the search
-  // phase instead of reaching the model.
+  // so extra phrases per round would spend the whole deadline in the search
+  // phase instead of reaching the model. Keep the first `QUERIES_PER_ROUND` of
+  // the model's list, preserving its order (it puts the most specific first),
+  // and never drop an angle that has no other query left.
   const covered = new Set(queries.map((item) => item.angle));
-  if (!angles.every((angle) => covered.has(angle))) return null;
-  if (queries.length < Math.max(4, Math.min(angles.length, 6))) return null;
+  if (!angles.every((angle) => covered.has(angle))) {
+    return { plan: null, rejection: 'angle-without-query' };
+  }
+  if (queries.length < Math.max(4, Math.min(angles.length, 6))) {
+    return { plan: null, rejection: 'too-few-queries' };
+  }
+  const kept = trimQueries(queries, angles.length);
 
   return {
-    angles,
-    queries,
-    strategy: directed ? 'directed' : 'planned',
-    rationale:
-      raw.rationale.trim() ||
-      (directed ? '按你指定方向生成查询。' : '按最近热点与历史扫描重新规划了角度。'),
-    ...(model === undefined ? {} : { model }),
+    plan: {
+      angles,
+      queries: kept,
+      strategy: directed ? 'directed' : 'planned',
+      rationale:
+        raw.rationale.trim() ||
+        (directed ? '按你指定方向生成查询。' : '按最近热点与历史扫描重新规划了角度。'),
+      ...(model === undefined ? {} : { model }),
+    },
+    rejection: null,
   };
+}
+
+/** The corrective hint for a retry: name the rule that failed, not a guess. */
+const REJECTION_HINT: Readonly<Record<PlanRejection, string>> = {
+  'too-few-angles': '角度少于 3 个。请输出 3–5 个不同的角度。',
+  'one-buyer-domain': '角度都落在同一个买家领域。请让角度来自不同领域。',
+  'angle-without-query': '有角度没有对应的查询。每个角度至少给 1 条查询。',
+  'too-few-queries': '查询少于 4 条。请给 4–6 条宽泛关键词查询。',
+};
+
+/**
+ * Cap a plan at what one round can actually search.
+ *
+ * A scan searches keywords one at a time inside a shared deadline, so extra
+ * queries cost the model phase its time rather than adding coverage. This trims
+ * instead of rejecting: measured, the model produced a perfectly good 7-query
+ * plan and the round fell back to the static pool only because of the cap.
+ */
+export const QUERIES_PER_ROUND = 6;
+
+export function trimQueries<T extends { angle: string }>(
+  queries: readonly T[],
+  angleCount: number,
+): T[] {
+  // At least one query per angle, at most a full round. A 3-angle plan may
+  // legitimately carry two queries per angle, so the floor is the angle count
+  // doubled rather than the angle count.
+  const limit = Math.min(QUERIES_PER_ROUND, Math.max(4, angleCount * 2));
+  if (queries.length <= limit) return [...queries];
+
+  const kept = queries.slice(0, limit);
+  // An angle whose only query fell past the cut would fail the "every angle is
+  // represented" rule later; swap that query in for a duplicate angle instead.
+  const represented = new Set(kept.map((item) => item.angle));
+  for (const missing of new Set(queries.map((item) => item.angle))) {
+    if (represented.has(missing)) continue;
+    const replacement = queries.find((item) => item.angle === missing);
+    if (replacement === undefined) continue;
+    const dupIndex = kept.findIndex(
+      (item, index) => index > 0 && kept.filter((other) => other.angle === item.angle).length > 1,
+    );
+    if (dupIndex > 0) kept[dupIndex] = replacement;
+    represented.add(missing);
+  }
+  return kept;
 }
 
 /**

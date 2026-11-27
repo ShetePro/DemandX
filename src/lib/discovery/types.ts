@@ -70,8 +70,12 @@ export const discoveryPlanSchema = z.object({
   // A directed scan may legitimately use one angle; `normalizePlan` enforces
   // the 3–6 rule only when the model is free to choose.
   angles: z.array(z.string().trim().min(2).max(40)).min(1).max(6),
-  // Broad keywords, searched one by one: four to six is a full round.
-  queries: z.array(plannedQuerySchema).min(4).max(6),
+  // Broad keywords, searched one by one: four to six is a full round. The cap is
+  // generous on purpose — measured, the model answered with a *correct* plan of
+  // 7 queries, the schema rejected it for the extra item, and the whole round
+  // fell back to the static pool. Trimming to the round's budget is
+  // `normalizePlan`'s job, not a reason to discard a good plan.
+  queries: z.array(plannedQuerySchema).min(4).max(12),
   /** One sentence the UI shows: why these angles, this round. */
   rationale: z.string().trim().min(1).max(160),
 });

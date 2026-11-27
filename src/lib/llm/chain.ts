@@ -166,6 +166,45 @@ function jsonSchemaOf(schema: z.ZodType): Record<string, unknown> | undefined {
   }
 }
 
+/**
+ * Per-item timeout for a *sequential* walk: the caller's ceiling, capped by an
+ * even share of what the deadline still allows. Splitting is what keeps a slow
+ * first model from hiding every fallback behind it.
+ */
+export function walkTimeoutMs(input: {
+  ceilingMs: number | undefined;
+  deadlineAt: number | undefined;
+  now: number;
+  itemsLeft: number;
+}): number | undefined {
+  const { ceilingMs, deadlineAt, now, itemsLeft } = input;
+  if (deadlineAt === undefined) return ceilingMs;
+  const share = Math.floor(Math.max(0, deadlineAt - now) / Math.max(1, itemsLeft));
+  if (ceilingMs === undefined) return share;
+  return Math.min(ceilingMs, share);
+}
+
+/**
+ * Per-item timeout for a *race*: the whole remaining budget, never a slice.
+ *
+ * The slice exists because a walk spends the deadline one item at a time.
+ * Racing does not — every item starts together — so dividing only starves the
+ * primary. Measured: the radar plan prompt takes 36–71s on this machine, while
+ * the first chain item was handed 110s/4 ≈ 27.5s and reported `timeout`; that
+ * is what 「所有 provider 均失败 …: timeout」 actually was.
+ */
+export function raceTimeoutMs(input: {
+  ceilingMs: number | undefined;
+  deadlineAt: number | undefined;
+  now: number;
+}): number | undefined {
+  const { ceilingMs, deadlineAt, now } = input;
+  if (deadlineAt === undefined) return ceilingMs;
+  const left = Math.max(0, deadlineAt - now);
+  if (ceilingMs === undefined) return left;
+  return Math.min(ceilingMs, left);
+}
+
 function exhausted<T>(profile: string, failures: Failure[]): Result<T> {
   if (failures.length === 0) {
     return fail('LLM_UNAVAILABLE', `${profile} 链为空：请先在设置中配置 provider`);
@@ -284,12 +323,12 @@ export function createLlmPort(deps: LlmPortDeps): LlmPort {
    * fallback behind it.
    */
   function timeoutFor(options: CallOptions, itemsLeft: number): number | undefined {
-    const ceiling = options.timeoutMs;
-    if (options.deadlineAt === undefined) return ceiling;
-    const left = Math.max(0, options.deadlineAt - now());
-    const share = Math.floor(left / Math.max(1, itemsLeft));
-    if (ceiling === undefined) return share;
-    return Math.min(ceiling, share);
+    return walkTimeoutMs({
+      ceilingMs: options.timeoutMs,
+      deadlineAt: options.deadlineAt,
+      now: now(),
+      itemsLeft,
+    });
   }
 
   return {
@@ -307,10 +346,15 @@ export function createLlmPort(deps: LlmPortDeps): LlmPort {
         for (const profile of profiles) {
           const chain = await deps.loadChain(profile);
           if (!chain.ok) return chain;
-          chain.value.forEach((item, index) => {
+          const raced = raceTimeoutMs({
+            ceilingMs: options.timeoutMs,
+            deadlineAt: options.deadlineAt,
+            now: now(),
+          });
+          chain.value.forEach((item) => {
             if (options.maxItems !== undefined && entries.length >= options.maxItems) return;
             if (cooling(item)) return;
-            entries.push({ item, timeoutMs: timeoutFor(options, chain.value.length - index) });
+            entries.push({ item, timeoutMs: raced });
           });
         }
         if (entries.length === 0) return exhausted(profiles.join('→'), failures);

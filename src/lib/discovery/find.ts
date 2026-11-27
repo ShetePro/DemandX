@@ -326,6 +326,9 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
   async function askAngles(
     anglesToAsk: readonly string[],
   ): Promise<{ ideas: Opportunity[]; model: string } | null> {
+    // The abort must not fire inside a healthy answer. `modelSlice` hands back
+    // a share of what is left; a long plan phase can leave less than one model
+    // answer needs, and aborting then reports a timeout the provider never had.
     const runMs = modelSlice(0.6, DISCOVERY_LLM_TIMEOUT_MS);
     if (runMs < MIN_MODEL_SLICE_MS) return null;
     const controller = new AbortController();
@@ -413,10 +416,18 @@ export async function findOpportunities(deps: DiscoveryPorts): Promise<Discovery
    */
   function modelPhaseFailure(payload: { sources: DiscoverySource[]; providers: string[] }): DiscoveryOutcome {
     const failure = lastModelFailure;
+    // Name the budget the call actually had when it timed out: "模型超时" alone
+    // hid a slice that was too small for any answer (measured 78s vs the ~100s
+    // this model needs), which made the operator swap a working model.
+    const grantedMs = budget === undefined ? undefined : budget.slice(clock(), { share: 0.35 });
+    const budgetNote =
+      failure?.code === 'LLM_TIMEOUT' && grantedMs !== undefined && grantedMs > 0
+        ? `（单次分析调用只拿到 ${Math.round(grantedMs / 1000)} 秒预算）`
+        : '';
     const detail =
       failure === null
         ? '请求超时，本轮预算内没有 provider 返回结果'
-        : `${failure.message}`;
+        : `${failure.message}${budgetNote}`;
     return {
       ok: false,
       code: 'LLM_UNAVAILABLE',

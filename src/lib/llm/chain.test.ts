@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { z } from 'zod';
 
-import { createLlmPort } from './chain';
+import { createLlmPort, raceTimeoutMs, walkTimeoutMs } from './chain';
 import type { ChainItem, Prompt } from './port';
 
 const PROMPT: Prompt = { system: '你是调查助手。', user: '给出一个结论。' };
@@ -24,6 +24,7 @@ const B: ChainItem = {
   modelId: 'b-model',
   headers: {},
 };
+
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -516,5 +517,35 @@ describe('createLlmPort · structured', () => {
 
     expect(result.ok && result.value.used.modelId).toBe('a-second');
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+describe('chain timeouts', () => {
+  const NOW = 1_000;
+  const DEADLINE = NOW + 110_000;
+
+  it('splits a deadline across a sequential walk', () => {
+    // Four items, 110s left: each already-tried item's share shrinks for the rest.
+    expect(walkTimeoutMs({ ceilingMs: undefined, deadlineAt: DEADLINE, now: NOW, itemsLeft: 4 })).toBe(27_500);
+    expect(walkTimeoutMs({ ceilingMs: undefined, deadlineAt: DEADLINE, now: NOW, itemsLeft: 1 })).toBe(110_000);
+    // The caller's ceiling still wins when it is smaller.
+    expect(walkTimeoutMs({ ceilingMs: 5_000, deadlineAt: DEADLINE, now: NOW, itemsLeft: 4 })).toBe(5_000);
+  });
+
+  it('never slices the deadline for a race', () => {
+    // The regression: the same 110s deadline was divided by the number of chain
+    // items even though every item started at once, so a model that answers in
+    // 36–71s was aborted at 27.5s and the radar reported
+    // 「所有 provider 均失败（bulk）：…: timeout」.
+    expect(raceTimeoutMs({ ceilingMs: undefined, deadlineAt: DEADLINE, now: NOW })).toBe(110_000);
+    // A ceiling is still honoured; it is the caller's own bound.
+    expect(raceTimeoutMs({ ceilingMs: 20_000, deadlineAt: DEADLINE, now: NOW })).toBe(20_000);
+    // No deadline means no derived bound at all.
+    expect(raceTimeoutMs({ ceilingMs: undefined, deadlineAt: undefined, now: NOW })).toBeUndefined();
+  });
+
+  it('gives a race more time than a walk would, for the same deadline', () => {
+    const walked = walkTimeoutMs({ ceilingMs: undefined, deadlineAt: DEADLINE, now: NOW, itemsLeft: 4 });
+    const raced = raceTimeoutMs({ ceilingMs: undefined, deadlineAt: DEADLINE, now: NOW });
+    expect(raced).toBeGreaterThan(walked ?? 0);
   });
 });

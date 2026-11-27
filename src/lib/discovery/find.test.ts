@@ -727,4 +727,35 @@ describe('findOpportunities', () => {
     expect(result.message).toContain('网络或代理');
     expect(result.message).toContain('切换链');
   });
+
+  it('names the budget a timed-out analysis call was given', async () => {
+    // "模型超时" alone sent the operator to swap a model that answers fine; the
+    // real cause was a 78s slice for an answer that needs ~100s.
+    const budget = createScanBudget(120_000);
+    const llm = {
+      async text(_prompt: unknown, options: { signal?: AbortSignal }) {
+        return new Promise((resolve) => {
+          options.signal?.addEventListener('abort', () => resolve(null), { once: true });
+        });
+      },
+      async structured() {
+        throw new Error('unused');
+      },
+    } as unknown as LlmPort;
+
+    const result = await findOpportunities({
+      searchPorts: [port('ddg', [hit(1), hit(2), hit(3)])],
+      queries: ['库存 同步'],
+      llm,
+      budget,
+      // 3s of budget left: the slice is under MIN_MODEL_SLICE_MS, so the call
+      // is never started and the branch is deterministic instead of racing a
+      // real clock.
+      now: () => budget.deadlineAt - 3_000,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toMatch(/模型|预算/);
+  });
 });

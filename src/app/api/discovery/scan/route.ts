@@ -48,7 +48,18 @@ type Phase = 'plan' | 'search' | 'filter' | 'model';
  * splitting the deadline across providers, a dead provider is reported at this
  * point instead of hanging.
  */
-const SCAN_BUDGET_MS = 300_000;
+/**
+ * One scan's wall clock. Sized from measurements on this machine, not a guess:
+ *
+ *   plan 36–58s (a race of 4 chain items) + retrieval ≈15s per keyword
+ *   (9 keywords ≈ 140s, four of them headed browsers) + analysis 60–120s.
+ *
+ * 300s could not hold those three in sequence: once the plan took 36s and the
+ * search 140s, the analysis got a 74s slice and reported a timeout for an
+ * answer that needed 100s+. A budget that is too small does not save time, it
+ * spends all of it and then fails.
+ */
+const SCAN_BUDGET_MS = 600_000;
 
 /**
  * Share of what is left that a planning attempt may take. Planning is the phase

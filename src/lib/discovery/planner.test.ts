@@ -7,6 +7,7 @@ import {
   EXPLORATION_SEEDS,
   FALLBACK_ANGLE,
   FALLBACK_ANGLES,
+  inspectPlan,
   fallbackPlan,
   normalizePlan,
   PLAN_TIMEOUT_MS,
@@ -152,6 +153,28 @@ describe('planScan', () => {
 });
 
 describe('normalizePlan', () => {
+  it('trims an over-long plan instead of rejecting it', () => {
+    // Measured: the model answered with a correct 7-query plan and the schema
+    // cap made the whole round fall back to the static pool.
+    const long = {
+      ...VALID,
+      queries: [
+        ...VALID.queries,
+        { query: '自托管', angle: '诊所排班', language: 'zh' as const },
+        { query: 'browser extension', angle: '门店库存', language: 'en' as const },
+        { query: '出海', angle: '外贸单据', language: 'zh' as const },
+      ],
+    };
+
+    const plan = normalizePlan(long);
+
+    expect(plan).not.toBeNull();
+    // One round searches at most six keywords, and every angle is still covered.
+    expect(plan?.queries.length).toBe(6);
+    const angles = new Set(plan?.queries.map((item) => item.angle));
+    expect([...angles].sort()).toEqual(['外贸单据', '诊所排班', '门店库存'].sort());
+  });
+
   it('dedupes queries and rejects a plan that drops an angle instead', () => {
     const plan = normalizePlan(VALID, 'model-x');
     expect(plan?.queries).toHaveLength(6);
@@ -440,5 +463,62 @@ describe('planScan model failure', () => {
     });
 
     expect(failures).toHaveLength(0);
+  });
+
+  it('keeps a plan whose angles are all software themes, one of them unclassified', () => {
+    // The exact answer measured from CommandCode: five valid directions, but
+    // 浏览器扩展 matched no buyer domain, and the old "two buyer markets" rule
+    // threw the whole plan away and re-ran the static pool.
+    const plan = normalizePlan({
+      angles: ['独立开发', '出海本地化', '自托管运维', '开发者工具', '浏览器扩展'],
+      queries: [
+        { query: 'side project', angle: '独立开发', language: 'en' as const },
+        { query: 'micro saas', angle: '独立开发', language: 'en' as const },
+        { query: '出海', angle: '出海本地化', language: 'zh' as const },
+        { query: 'localization', angle: '出海本地化', language: 'en' as const },
+        { query: 'self hosting', angle: '自托管运维', language: 'en' as const },
+        { query: '开发者工具', angle: '开发者工具', language: 'zh' as const },
+        { query: 'browser extension', angle: '浏览器扩展', language: 'en' as const },
+      ],
+      rationale: '围绕独立开发、出海与开发者工具规划。',
+    });
+
+    expect(plan?.strategy).toBe('planned');
+    expect(plan?.angles).toHaveLength(5);
+    expect(plan?.queries.length).toBeLessThanOrEqual(6);
+    // The unclassified angle still gets a query.
+    expect(plan?.queries.some((item) => item.angle === '浏览器扩展')).toBe(true);
+  });
+
+  it('names the rule that refused a plan, so the retry hint is not a guess', () => {
+    const single = {
+      ...VALID,
+      queries: VALID.queries.map((item) => ({ ...item, angle: '诊所排班' })),
+    };
+    expect(inspectPlan(single)).toEqual({ plan: null, rejection: 'angle-without-query' });
+
+    const twoAngles = {
+      ...VALID,
+      angles: ['诊所排班', '门店库存'],
+      queries: VALID.queries.filter((item) => item.angle !== '外贸单据'),
+    };
+    expect(inspectPlan(twoAngles).rejection).toBe('too-few-angles');
+
+    // The measured live answer is accepted, with no rejection recorded.
+    const live = inspectPlan({
+      angles: ['独立开发', '出海本地化', '自托管运维', '开发者工具', '浏览器扩展'],
+      queries: [
+        { query: 'side project', angle: '独立开发', language: 'en' as const },
+        { query: 'micro saas', angle: '独立开发', language: 'en' as const },
+        { query: '出海', angle: '出海本地化', language: 'zh' as const },
+        { query: 'localization', angle: '出海本地化', language: 'en' as const },
+        { query: 'self hosting', angle: '自托管运维', language: 'en' as const },
+        { query: '开发者工具', angle: '开发者工具', language: 'zh' as const },
+        { query: 'browser extension', angle: '浏览器扩展', language: 'en' as const },
+      ],
+      rationale: 'x',
+    });
+    expect(live.rejection).toBeNull();
+    expect(live.plan?.strategy).toBe('planned');
   });
 });
