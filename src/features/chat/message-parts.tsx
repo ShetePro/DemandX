@@ -266,9 +266,14 @@ function TextPart({
 }
 
 /**
- * The model's thinking, kept beside the answer instead of hidden. It opens
- * while it streams (with a pulse so it does not read as finished text) and
- * collapses once the answer is complete; a reader can still expand it.
+ * The model's thinking, kept beside the answer instead of hidden.
+ *
+ * Collapsed even while it streams: a thinking model writes thousands of
+ * characters of scratchpad first (measured: 3929 字 of English planning on one
+ * reply), and auto-expanding it buried the answer the reader asked for — the
+ * page looked like a wall of "Hmm, let me…" text that never ended. The pulse
+ * plus the live character count in the summary is what proves it is alive; the
+ * body is one click away.
  */
 function ReasoningPart({
   text,
@@ -282,10 +287,7 @@ function ReasoningPart({
   const streaming = state === 'streaming';
 
   return (
-    <details
-      open={streaming}
-      className="max-w-full min-w-0 overflow-hidden rounded-xl border border-border bg-surface-2/50 px-3 py-2 text-muted"
-    >
+    <details className="max-w-full min-w-0 overflow-hidden rounded-xl border border-border bg-surface-2/50 px-3 py-2 text-muted">
       <summary className="flex cursor-pointer items-center gap-2 text-xs font-medium text-muted select-none">
         {streaming && (
           <span
@@ -294,7 +296,9 @@ function ReasoningPart({
           />
         )}
         思考过程
-        <span className="font-normal text-faint">{text.length} 字</span>
+        <span className="font-normal text-faint">
+          {text.length} 字{streaming ? ' · 正在思考' : ''}
+        </span>
       </summary>
       <div className="mt-2 min-w-0">
         <MarkdownPart

@@ -105,9 +105,11 @@ export async function POST(request: Request): Promise<Response> {
       // One retrieval step plus one correction step is enough; a longer loop
       // costs tokens without improving the answer.
       stopWhen: stepCountIs(3),
-      // The persona asks for ≤6 paragraphs; 1.5k leaves room for a table or a
-      // list without letting a runaway answer bill another few thousand tokens.
-      maxOutputTokens: 3000,
+      // Reasoning tokens come out of the same budget, and a thinking model can
+      // spend thousands of characters before the answer starts: measured 8514 字
+      // of reasoning on one reply, whose answer was then cut mid-sentence at
+      // 3000. 6k leaves room for the scratchpad plus ≤6 paragraphs.
+      maxOutputTokens: 6000,
       // A stuck provider must surface as an error instead of an endless spinner.
       abortSignal: AbortSignal.timeout(60_000),
       // Chat bypasses LlmPort, so it records its own tokens; without this the

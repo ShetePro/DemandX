@@ -174,6 +174,8 @@ export function ChatScreen({
   );
 
   const [chatError, setChatError] = useState<string | null>(null);
+  /** The answer hit the output cap: it ends mid-sentence with no error. */
+  const [truncated, setTruncated] = useState(false);
   const lastSent = useRef<string | null>(null);
   const autoRetried = useRef(false);
 
@@ -194,7 +196,10 @@ export function ChatScreen({
       toast.error('聊天请求失败，请重试');
     },
     // The reply is only streamed; without this write a refresh would lose it.
-    onFinish: ({ message }) => {
+    onFinish: ({ message, finishReason }) => {
+      // A capped answer is not an error, so nothing else reports it: the text
+      // just stops. Say so, instead of leaving a half sentence on screen.
+      setTruncated(finishReason === 'length');
       // A tool may have started a run, so the RSC snapshot is stale.
       router.refresh();
       const parts = persistableParts(message as unknown as ChatMessage);
@@ -281,6 +286,7 @@ export function ChatScreen({
     const body = text.trim();
     if (body === '') return;
     setChatError(null);
+    setTruncated(false);
     lastSent.current = body;
     autoRetried.current = false;
     void appendUserMessageAction(threadId, body).then(
@@ -296,6 +302,7 @@ export function ChatScreen({
     const text = lastSent.current;
     if (text === null) return;
     setChatError(null);
+    setTruncated(false);
     void sendMessage({ text });
   }
 
@@ -459,7 +466,32 @@ export function ChatScreen({
               </div>
             ) : null}
 
-            {awaitingFirstToken ? <ThinkingBubble /> : null}
+            {truncated && !isStreaming ? (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center gap-3 rounded-xl border border-warning/40 bg-warning-soft px-3.5 py-2.5 text-[12px] text-warning"
+              >
+                <span className="min-w-0 flex-1">
+                  回复被输出上限截断，最后一段没有写完。
+                </span>
+                <button
+                  type="button"
+                  onClick={retryLastTurn}
+                  className="rounded-lg border border-warning/40 px-2.5 py-1 text-[12px] font-medium hover:bg-warning/10"
+                >
+                  重新生成
+                </button>
+              </div>
+            ) : null}
+
+            {awaitingFirstToken ? (
+              <StreamingBubble key="awaiting" label="正在思考并调用工具… 已等待" />
+            ) : isStreaming ? (
+              <StreamingBubble
+                key={activityOf(lastMessage)}
+                label="正在生成… 已等待"
+              />
+            ) : null}
           </div>
         </div>
 
@@ -480,18 +512,27 @@ export function ChatScreen({
   );
 }
 
+/** No token for this long while the stream is open reads as a stuck answer. */
+const STALL_SECONDS = 20;
+
 /**
- * The provider can take tens of seconds to the first token. Without a visible
- * placeholder the user sees their own message and nothing else, which reads as
- * "no output" even though the request is still running.
+ * The only thing that proves a reply is still alive is a changing indicator.
+ * It sits under the last message for as long as the stream is open — before
+ * the first token and between steps — and its counter restarts on every token,
+ * so a number that keeps climbing is exactly the signal the message body
+ * cannot give: the provider stopped sending, the turn is not over.
  */
-function ThinkingBubble() {
+function StreamingBubble({ label }: { label: string }) {
   const [seconds, setSeconds] = useState(0);
 
+  // Callers key this on the received-character count, so every token mounts a
+  // fresh counter: the number then measures "seconds without output".
   useEffect(() => {
     const timer = setInterval(() => setSeconds((value) => value + 1), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  const stalled = seconds >= STALL_SECONDS;
 
   return (
     <div
@@ -508,9 +549,20 @@ function ThinkingBubble() {
           />
         ))}
       </span>
-      正在思考并调用工具… 已等待 {seconds}s
+      {stalled ? `模型暂无响应，仍在等待… ${seconds}s` : `${label} ${seconds}s`}
     </div>
   );
+}
+
+/** Characters received so far: any change means a token arrived. */
+function activityOf(message: ChatMessage | undefined): number {
+  if (message === undefined) return 0;
+  let total = 0;
+  for (const part of message.parts) {
+    if (part.type === 'text' || part.type === 'reasoning') total += part.text.length;
+    else total += 1;
+  }
+  return total;
 }
 
 function EmptyConversation() {

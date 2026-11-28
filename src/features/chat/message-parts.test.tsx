@@ -208,7 +208,10 @@ describe('MessageParts', () => {
     expect(screen.getByRole('button', { name: '证据 e15' })).toBeVisible();
   });
 
-  it('shows the reasoning while it streams, with the pulse and the text', () => {
+  it('keeps streaming reasoning collapsed and marks it as live', () => {
+    // Measured live: 3929 字 of English scratchpad expanded over the answer the
+    // reader asked for, so the page read as a wall of "Hmm, let me…" that never
+    // ended. The summary carries the liveness signal instead of the body.
     const { container } = render(
       <MessageParts
         message={message([
@@ -219,9 +222,11 @@ describe('MessageParts', () => {
 
     const details = container.querySelector('details');
     expect(details).not.toBeNull();
-    expect(details).toHaveAttribute('open');
+    expect(details).not.toHaveAttribute('open');
     expect(screen.getByText('思考过程')).toBeVisible();
-    expect(screen.getByText('先看价格页，再看招聘帖。')).toBeVisible();
+    expect(container.textContent).toContain('正在思考');
+    // Still one click away, and still rendered for a reader who opens it.
+    expect(container.textContent).toContain('先看价格页，再看招聘帖。');
   });
 
   it('collapses the reasoning once the turn is done without losing the text', () => {
@@ -235,6 +240,7 @@ describe('MessageParts', () => {
     expect(details).not.toBeNull();
     expect(details).not.toHaveAttribute('open');
     expect(screen.getByText('思考过程')).toBeVisible();
+    expect(container.textContent).not.toContain('正在思考');
     expect(container.textContent).toContain('先看价格页，再看招聘帖。');
   });
 

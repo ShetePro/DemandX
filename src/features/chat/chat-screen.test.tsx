@@ -8,7 +8,7 @@ import { ChatScreen } from './chat-screen';
 
 type ChatOptions = {
   messages?: unknown[];
-  onFinish?: (event: { message: unknown }) => void;
+  onFinish?: (event: { message: unknown; finishReason?: string }) => void;
   onError?: (error: unknown) => void;
 };
 
@@ -380,6 +380,53 @@ describe('ChatScreen', () => {
 
     expect(screen.getByRole('status')).toHaveTextContent('正在思考');
     mocks.status = 'ready';
+  });
+
+  it('keeps a loading indicator while an answer is still streaming', () => {
+    // Measured live: the answer body had text, then the provider stopped, and
+    // nothing on screen moved - a reader cannot tell that from a dead turn.
+    mocks.status = 'streaming';
+    const partial: ChatMessage = {
+      id: 'a1',
+      role: 'assistant',
+      parts: [{ type: 'text', text: '最小实验可以先只接 X', state: 'streaming' }],
+    };
+    render(
+      <ChatScreen
+        threadId={1}
+        initialMessages={[USER_MESSAGE, partial]}
+        runId={null}
+        evidenceHref={null}
+      />,
+    );
+
+    expect(screen.getByRole('status')).toHaveTextContent('正在生成');
+    mocks.status = 'ready';
+  });
+
+  it('says the answer was cut off when it hits the output cap', async () => {
+    // A capped answer ends mid-sentence and is not an error, so nothing else
+    // reports it; the reader is left staring at half a sentence.
+    mocks.appendAssistantMessageAction.mockResolvedValue({
+      ok: true,
+      value: { inserted: true, id: 3 },
+    });
+    render(
+      <ChatScreen threadId={1} initialMessages={[USER_MESSAGE]} runId={null} evidenceHref={null} />,
+    );
+
+    await act(async () => {
+      mocks.options?.onFinish?.({
+        message: {
+          id: 'a1',
+          role: 'assistant',
+          parts: [{ type: 'text', text: '收窄到垂直场景', state: 'done' }],
+        },
+        finishReason: 'length',
+      });
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('截断');
   });
 
   it('renders one research card per run, each at its own position', () => {
