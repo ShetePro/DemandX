@@ -21,6 +21,13 @@ export interface ScanBudget {
   ): number;
   /** True once no new work may start. */
   expired(now: number): boolean;
+  /**
+   * Give up the rest of the allowance. Used when the client that asked for the
+   * scan disconnected: without it the round kept crawling for its full 15
+   * minutes, held the one-scan lock, and the next visit was told 「已有一轮扫描
+   * 在进行中」 with no way to see or stop it.
+   */
+  cancel(): void;
 }
 
 /**
@@ -28,9 +35,11 @@ export interface ScanBudget {
  * @param startedAt when it began (injected so tests pin the clock)
  */
 export function createScanBudget(totalMs: number, startedAt: number = Date.now()): ScanBudget {
-  const deadlineAt = startedAt + Math.max(0, totalMs);
+  let deadlineAt = startedAt + Math.max(0, totalMs);
   const budget: ScanBudget = {
-    deadlineAt,
+    get deadlineAt() {
+      return deadlineAt;
+    },
     slice(now, { share, ceilingMs }) {
       const left = remainingMs(budget, now);
       if (left <= 0) return 0;
@@ -40,6 +49,9 @@ export function createScanBudget(totalMs: number, startedAt: number = Date.now()
     },
     expired(now) {
       return now >= deadlineAt;
+    },
+    cancel() {
+      deadlineAt = Math.min(deadlineAt, Date.now());
     },
   };
   return budget;

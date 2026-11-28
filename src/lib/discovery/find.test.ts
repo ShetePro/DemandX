@@ -414,6 +414,7 @@ describe('findOpportunities', () => {
     const spent: ScanBudget = {
       deadlineAt: 1,
       expired: () => false,
+      cancel: () => undefined,
       slice: () => 0,
     };
 
@@ -444,6 +445,7 @@ describe('findOpportunities', () => {
       deadlineAt: 0,
       slice: () => 0,
       expired: () => calls++ > 0,
+      cancel: () => undefined,
     };
 
     await findOpportunities({

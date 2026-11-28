@@ -130,6 +130,14 @@ export async function POST(request: Request): Promise<Response> {
         scanInFlight = false;
       }, SCAN_BUDGET_MS + 60_000);
 
+      // Leaving `/discover` closes the NDJSON stream. The round used to keep
+      // crawling for its full budget while holding the one-scan lock, so the
+      // next visit was told 「已有一轮扫描在进行中」 and could neither see those
+      // results nor start a new round. Cancelling the budget stops the phases
+      // that have not started and frees the lock when `finally` runs.
+      const onAbort = (): void => budget.cancel();
+      request.signal.addEventListener('abort', onAbort);
+
       try {
         const runtime = await createDiscoveryRuntime();
 
@@ -297,6 +305,7 @@ export async function POST(request: Request): Promise<Response> {
         send({ type: 'error', code: 'SCAN_FAILED', message: '扫描失败：服务端错误' });
       } finally {
         clearTimeout(watchdog);
+        request.signal.removeEventListener('abort', onAbort);
         scanInFlight = false;
         controller.close();
       }
