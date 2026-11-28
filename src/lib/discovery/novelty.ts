@@ -60,8 +60,23 @@ export function ideaOverlap(left: ReadonlySet<string>, right: ReadonlySet<string
   return shared / Math.min(left.size, right.size);
 }
 
-/** Above this share of shared tokens, two directions are the same lead. */
+/**
+ * Above this share of shared tokens, a direction is a repeat of an *earlier
+ * round*. Cross-scan, 0.5 is right: the radar must not hand back last round's
+ * idea with a new title.
+ */
 export const IDEA_REPEAT_THRESHOLD = 0.5;
+
+/**
+ * Same check *within* one round, at a higher bar.
+ *
+ * Ideas analysed under adjacent angles legitimately share vocabulary ("SaaS",
+ * "独立开发者", "工具"); measured, the 0.5 rule discarded half of one round's
+ * answer (`returned=8 accepted=4 duplicates=4`), which is why every scan looked
+ * like it could only ever produce two cards. Two ideas from one round are only
+ * the same lead when they are nearly word-identical.
+ */
+export const IDEA_REPEAT_WITHIN_ROUND = 0.75;
 
 export function isRepeatedIdea(
   tokens: ReadonlySet<string>,

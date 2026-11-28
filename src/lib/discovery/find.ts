@@ -5,6 +5,7 @@ import { resolvePlannedAngle } from './angles';
 import { parseJsonObject } from './json';
 import { scanLog } from './log';
 import {
+  IDEA_REPEAT_WITHIN_ROUND,
   ideaTokens,
   isNovelFingerprint,
   isRepeatedIdea,
@@ -27,8 +28,14 @@ import {
   type Opportunity,
 } from './types';
 
-/** Enough context for the model without turning the prompt into a crawl. */
-export const MAX_SOURCES = 12;
+/**
+ * Enough context for the model without turning the prompt into a crawl.
+ *
+ * Raised with the angle coverage: every planned angle is analysed against this
+ * pool, so a round naming five directions needs more than the two-angle era's
+ * twelve snippets to give each one something to cite.
+ */
+export const MAX_SOURCES = 20;
 
 /**
  * At least this many sources must survive filtering, or the scan is too thin.
@@ -47,6 +54,16 @@ export const MIN_SOURCES = 2;
  * reached twenty minutes.
  */
 export const DISCOVERY_LLM_TIMEOUT_MS = 260_000;
+
+/**
+ * Ceiling for the whole analysis phase (all angles together).
+ *
+ * It used to be `0.75 × DISCOVERY_LLM_TIMEOUT_MS ≈ 195s`, which is why a round
+ * that planned four angles answered one and starved three: a single 180s call
+ * consumed the phase. The phase is a scheduling window, not one model call, so
+ * it gets its own ceiling sized for "3–5 angles × ~60s, with retries".
+ */
+export const ANALYSIS_PHASE_CEILING_MS = 600_000;
 
 /**
  * One angle's completion; sequential so the provider answers one at a time.
@@ -86,6 +103,13 @@ const PER_ANGLE_MAX_OUTPUT_TOKENS = 8_000;
  * third call returned ideas — the model is genuinely inconsistent at this task.
  */
 const ANGLE_ATTEMPTS = 3;
+
+/**
+ * Angles analysed at once. With one worker a hung call could consume the whole
+ * analysis phase; with more, a single provider key starts refusing. Two keeps
+ * four to six angles inside one phase.
+ */
+const ANGLE_CONCURRENCY = 2;
 const SINGLE_PROMPT_MAX_OUTPUT_TOKENS = 12_000;
 
 export type DiscoveryPorts = {
@@ -424,87 +448,103 @@ function balanced(text: string): boolean {
     // The abort must not fire inside a healthy answer. `modelSlice` hands back
     // a share of what is left; a long plan phase can leave less than one model
     // answer needs, and aborting then reports a timeout the provider never had.
-    // The whole analysis phase gets one deadline; attempts share it instead of
-    // each taking a fresh share of "what is left", which shrank to nothing when
-    // a retry was needed (measured: round 3 of a validation run died with zero
-    // ideas because every attempt saw a slice below a usable call).
-    const runMs = modelSlice(0.75, DISCOVERY_LLM_TIMEOUT_MS);
+    // The whole analysis phase gets one deadline, sized for several angles plus
+    // retries — not one model call's ceiling.
+    const runMs = modelSlice(0.85, ANALYSIS_PHASE_CEILING_MS);
     if (runMs < MIN_MODEL_SLICE_MS) return null;
     const phaseEnd = clock() + runMs;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), runMs);
-    const queue = [...anglesToAsk.slice(0, 2)];
+    // Every planned angle is analysed. Capping this at two made every round
+    // return about two cards no matter how many directions the plan named —
+    // the operator read that as "the scan only ever finds two things".
+    //
+    // Retries are appended to the queue rather than tried immediately, so the
+    // scheduler is breadth-first: one pass over every angle, then a second pass
+    // only for the ones that failed or answered with nothing.
+    const queue: { angle: string; attempt: number }[] = anglesToAsk.map((angle) => ({
+      angle,
+      attempt: 1,
+    }));
     const ideas: Opportunity[] = [];
     const models = new Set<string>();
     let succeeded = false;
 
     /**
-     * One angle, up to `ANGLE_ATTEMPTS` tries.
+     * One attempt at one angle.
      *
      * Measured live, a single attempt per angle failed the whole round while
      * one of three calls had in fact answered: providers intermittently return
      * `empty` (cap exhausted by reasoning) or 429. Retrying the *angle* is what
      * turns a flaky provider into a usable scan instead of a red error.
      */
-    async function tryAngle(angle: string): Promise<
-      { ok: true; ideas: Opportunity[]; model: string } | { ok: false } | null
-    > {
-      for (let attempt = 0; attempt < ANGLE_ATTEMPTS; attempt += 1) {
-        if (controller.signal.aborted) return null;
-        // Per attempt: the phase deadline, not a share of the remainder. An
-        // attempt that cannot get a healthy slice is not worth starting, but a
-        // later attempt must not be starved by an earlier one either.
-        const left = Math.max(0, phaseEnd - clock());
-        const perAngle = Math.min(PER_ANGLE_TIMEOUT_MS, left);
-        if (perAngle < MIN_MODEL_SLICE_MS) return null;
-        const result = await askOnce(
-          buildPrompt(sources, [angle], priorIdeas, undefined, angle),
-          controller.signal,
-          perAngle,
-          // Every callable model starts at once and the first usable answer
-          // wins: on this machine the primary intermittently needs >100s while a
-          // fallback answers in ~10s, and walking the chain made the operator
-          // wait for the slow one every time.
-          undefined,
-          true,
-          PER_ANGLE_MAX_OUTPUT_TOKENS,
-        );
-        remember(result);
-        if (result !== null && result.ok) {
-          const ideas = result.value.data.opportunities;
-          // An empty answer is not a *failure*, but it is also not an answer:
-          // measured, the same prompt returned 2 ideas on the next call. Retry
-          // while attempts remain, and accept the empty answer at the end so a
-          // genuinely empty round still reports as a verdict.
-          if (ideas.length > 0 || attempt + 1 >= ANGLE_ATTEMPTS) {
-            return { ok: true, ideas, model: result.value.used.modelId };
-          }
-          scanLog(`angle "${angle}" attempt ${attempt + 1}/${ANGLE_ATTEMPTS} returned 0 ideas; retrying`);
-          continue;
-        }
-        scanLog(`angle "${angle}" attempt ${attempt + 1}/${ANGLE_ATTEMPTS} failed`);
+    async function tryAngle(
+      angle: string,
+    ): Promise<{ ok: true; ideas: Opportunity[]; model: string } | { ok: false } | null> {
+      if (controller.signal.aborted) return null;
+      // Two angles run at once, so each gets a full attempt budget while the
+      // phase still covers four to six of them. Sequentially, one hung call ate
+      // the phase: measured, four planned angles produced one answered angle
+      // and three starved ones.
+      const left = Math.max(0, phaseEnd - clock());
+      const perAngle = Math.min(PER_ANGLE_TIMEOUT_MS, left);
+      if (left < MIN_MODEL_SLICE_MS) return null;
+      const result = await askOnce(
+        buildPrompt(sources, [angle], priorIdeas, undefined, angle),
+        controller.signal,
+        perAngle,
+        // Every callable model starts at once and the first usable answer
+        // wins: on this machine the primary intermittently needs >100s while a
+        // fallback answers in ~10s, and walking the chain made the operator
+        // wait for the slow one every time.
+        undefined,
+        true,
+        PER_ANGLE_MAX_OUTPUT_TOKENS,
+      );
+      remember(result);
+      if (result !== null && result.ok) {
+        return { ok: true, ideas: result.value.data.opportunities, model: result.value.used.modelId };
       }
       return { ok: false };
     }
 
     async function worker(): Promise<void> {
       for (;;) {
-        const angle = queue.shift();
-        if (angle === undefined || controller.signal.aborted) return;
-        const outcome = await tryAngle(angle);
+        const next = queue.shift();
+        if (next === undefined || controller.signal.aborted) return;
+        const outcome = await tryAngle(next.angle);
         if (outcome === null) return;
-        if (outcome.ok) {
+        if (outcome.ok && outcome.ideas.length > 0) {
           succeeded = true;
           models.add(outcome.model);
           ideas.push(...outcome.ideas);
+          continue;
         }
+        // Failed, or answered with zero ideas: an empty answer is not a
+        // verdict until the attempts run out (measured: the same prompt
+        // returned two ideas on the next call). Re-queue behind the angles that
+        // still have a first try, so one flaky angle cannot starve the rest.
+        if (next.attempt < ANGLE_ATTEMPTS) {
+          scanLog(
+            `angle "${next.angle}" attempt ${next.attempt}/${ANGLE_ATTEMPTS} ` +
+              (outcome.ok ? 'returned 0 ideas' : 'failed') +
+              '; re-queued',
+          );
+          queue.push({ angle: next.angle, attempt: next.attempt + 1 });
+          continue;
+        }
+        scanLog(`angle "${next.angle}" gave up after ${ANGLE_ATTEMPTS} attempts`);
+        // A success with zero ideas still counts as "the model answered": it
+        // keeps the round from being reported as a provider failure.
+        if (outcome.ok) succeeded = true;
       }
     }
 
     try {
-      // Sequential: concurrent long completions on one provider key are
-      // throttled and each passes the per-call deadline.
-      const workers = 1;
+      // Two at a time: enough to keep the phase moving when one call hangs,
+      // few enough that one provider key is not hammered (the chain already
+      // races its own items per call).
+      const workers = ANGLE_CONCURRENCY;
       await Promise.all(Array.from({ length: workers }, () => worker()));
     } finally {
       clearTimeout(timer);
@@ -515,7 +555,7 @@ function balanced(text: string): boolean {
   async function askModel(prompt: { system: string; user: string }) {
     // The single-prompt path is also the corrective retry, so it takes the
     // larger share: it is the caller's only remaining chance this round.
-    const runMs = modelSlice(0.75, DISCOVERY_LLM_TIMEOUT_MS);
+    const runMs = modelSlice(0.85, ANALYSIS_PHASE_CEILING_MS);
     if (runMs < MIN_MODEL_SLICE_MS) return null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), runMs);
@@ -818,11 +858,14 @@ function buildPrompt(
         : `本轮的 angle 只能从以下列表里取，且尽量让不同灵感落在不同角度上：\n${angles
             .map((angle) => `- ${angle}`)
             .join('\n')}`;
-  const ideaCount = focus === undefined ? '3–5' : '1–2';
+  // No fixed count: the operator wants every idea the evidence supports, not a
+  // quota that makes a rich round look identical to a thin one. 2–4 per angle is
+  // a range, not a cap — "不要凑数" is what keeps it honest.
+  const ideaCount = focus === undefined ? '4–8' : '2–4';
   const perAngleRule =
     focus === undefined
       ? '${perAngleRule}'
-      : '- 只输出这个角度下的 1–2 条灵感，每条仍要满足所有证据要求。';
+      : '- 输出这个角度下所有能通过证据要求的灵感（通常 2–4 条，有几个写几个），不要为了凑数编造。';
 
   return {
     system: `你是独立开发者的灵感侦察员。只根据给定片段判断，不得补充搜索。
@@ -883,7 +926,8 @@ function validateCandidates(
   const opportunities: Opportunity[] = [];
   const unanchoredItems: Opportunity[] = [];
   const acceptedTokens: ReadonlySet<string>[] = [];
-  const usedAngles = new Set<string>();
+  /** Accepted fingerprints this round: catches a paraphrase SimHash sees but tokens miss. */
+  const acceptedFingerprints: string[] = [];
   let duplicates = 0;
   let offAngle = 0;
   let ungrounded = 0;
@@ -933,7 +977,15 @@ function validateCandidates(
     // Cross-scan novelty: a direction already produced in a recent round is
     // dropped even when the wording changes, so the radar does not hand back
     // the same idea with a new title.
-    if (!isNovelFingerprint(opportunityFingerprint(candidate.title, candidate.problem), context.prior)) {
+    const fingerprint = opportunityFingerprint(candidate.title, candidate.problem);
+    if (!isNovelFingerprint(fingerprint, context.prior)) {
+      duplicates += 1;
+      continue;
+    }
+    // Measured: two angles produced 「独立开发者营收共享页」 and 「小微 SaaS 的
+    // 营收分享页」 — different words, one product. SimHash catches that
+    // paraphrase where token overlap alone let both through.
+    if (!isNovelFingerprint(fingerprint, acceptedFingerprints)) {
       duplicates += 1;
       continue;
     }
@@ -941,7 +993,13 @@ function validateCandidates(
     // Two ideas built on the same workflow words are one lead. Compare with
     // previous rounds and with what this round already accepted.
     const tokens = ideaTokens(candidate.title, candidate.problem);
-    if (isRepeatedIdea(tokens, context.priorTokens) || isRepeatedIdea(tokens, acceptedTokens)) {
+    // Two bars on purpose: repeating an earlier round is cheap to reject, but
+    // two distinct directions inside one round routinely share vocabulary, and
+    // the cross-round threshold there dropped half the answer.
+    if (
+      isRepeatedIdea(tokens, context.priorTokens) ||
+      isRepeatedIdea(tokens, acceptedTokens, IDEA_REPEAT_WITHIN_ROUND)
+    ) {
       duplicates += 1;
       continue;
     }
@@ -974,12 +1032,13 @@ function validateCandidates(
       const source = context.allowed.get(item.url);
       return source !== undefined && hasBusinessSignal(`${source.title}\n${source.snippet}`);
     });
-    if (usedAngles.has(angle)) {
-      duplicates += 1;
-      continue;
-    }
-    usedAngles.add(angle);
+    // No "one idea per angle" gate: it silently capped a round at the number
+    // of angles it planned, which is why every scan returned about two cards no
+    // matter how much evidence qualified. The novelty checks above already stop
+    // the same lead appearing twice; a direction rich enough to hold three
+    // products is allowed to show three.
     acceptedTokens.push(tokens);
+    acceptedFingerprints.push(opportunityFingerprint(candidate.title, candidate.problem).toString());
 
     if (!anchored) {
       unanchored += 1;

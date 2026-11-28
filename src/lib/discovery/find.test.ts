@@ -4,7 +4,7 @@ import type { LlmPort } from '@/lib/llm/port';
 import type { SearchHit, SearchPort } from '@/lib/search/port';
 
 import { createScanBudget, type ScanBudget } from './budget';
-import { DISCOVERY_LLM_TIMEOUT_MS, findOpportunities, MAX_SOURCES } from './find';
+import { ANALYSIS_PHASE_CEILING_MS, findOpportunities, MAX_SOURCES } from './find';
 import { fingerprintToText, opportunityFingerprint } from './novelty';
 
 function hit(n: number): SearchHit {
@@ -470,7 +470,9 @@ describe('findOpportunities', () => {
         } as unknown as LlmPort,
       });
 
-      await vi.advanceTimersByTimeAsync(DISCOVERY_LLM_TIMEOUT_MS);
+      // The analysis phase now has its own ceiling (several angles plus
+      // retries), so the abort fires later than one call's timeout.
+      await vi.advanceTimersByTimeAsync(ANALYSIS_PHASE_CEILING_MS);
       const result = await pending;
 
       expect(result.ok).toBe(false);
@@ -844,9 +846,10 @@ describe('findOpportunities', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.opportunities[0]?.angle).toBe('库存与订单');
-    // The retry asked for more room than the attempt that ran out of it.
+    // A doubled-cap retry must have happened at all (call order is not
+    // deterministic now that two angles run concurrently).
     expect(caps.length).toBeGreaterThanOrEqual(2);
-    expect(caps[1]).toBeGreaterThan(caps[0] ?? 0);
+    expect(Math.max(...caps.map((cap) => cap ?? 0))).toBeGreaterThan(8_000);
   });
 
   it('retries a truncated answer with a bigger token budget', async () => {
@@ -857,8 +860,10 @@ describe('findOpportunities', () => {
     const llm = {
       async text(_prompt: unknown, options: { maxOutputTokens?: number }) {
         typed.push({ cap: options.maxOutputTokens, text: 'x' });
-        // First (capped) attempt: half a JSON object.
-        const truncated = typed.length === 1;
+        // Keyed on the cap, not the call count: two angles now run at once, so
+        // call order is not deterministic. The small cap answers with half a
+        // JSON object, the doubled cap answers fully.
+        const truncated = (options.maxOutputTokens ?? 0) <= 8_000;
         return {
           ok: true as const,
           value: {
@@ -888,9 +893,9 @@ describe('findOpportunities', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.opportunities[0]?.angle).toBe('库存与订单');
-    // The retry asked for more room than the first attempt.
+    // A doubled-cap retry must have happened at all.
     expect(typed.length).toBeGreaterThanOrEqual(2);
-    expect(typed[1]?.cap).toBeGreaterThan(typed[0]?.cap ?? 0);
+    expect(Math.max(...typed.map((entry) => entry.cap ?? 0))).toBeGreaterThan(8_000);
   });
 
   it('retries an angle instead of failing the round on one flaky call', async () => {
@@ -977,5 +982,69 @@ describe('findOpportunities', () => {
     expect(result.value.opportunities).toHaveLength(1);
     // Two empty answers were retried before the third produced an idea.
     expect(calls).toBe(3);
+  });
+
+  it('returns every qualifying idea, not one per angle', async () => {
+    // The regression behind 「每次扫描都是 2 个结果」: a `usedAngles` set dropped
+    // every idea after the first for its angle, so a round was capped at the
+    // number of angles it planned.
+    // Deliberately different workflows: the novelty gate must not be what this
+    // test exercises, only the removed per-angle cap.
+    const ideas = [
+      {
+        ...OPPORTUNITY,
+        title: '跨境库存同步',
+        problem: '卖家在三个平台之间手工同步库存，经常超卖',
+        angle: '库存与订单',
+        evidence: [{ url: 'https://example.com/post-1', quote: '愿意付费买工具' }],
+      },
+      {
+        ...OPPORTUNITY,
+        title: '诊所排班换班',
+        problem: '前台用 Excel 排班，换班全靠群里吼，护士长每周熬两个晚上',
+        angle: '库存与订单',
+        audience: '牙科诊所',
+        evidence: [{ url: 'https://example.com/post-2', quote: '愿意付费买工具' }],
+      },
+      {
+        ...OPPORTUNITY,
+        title: '报关单据套打',
+        problem: '外贸单证员每票货手写报关单，错一个字段就要重跑一次窗口',
+        angle: '库存与订单',
+        audience: '外贸单证员',
+        evidence: [{ url: 'https://example.com/post-3', quote: '愿意付费买工具' }],
+      },
+    ];
+    const llm = {
+      async text() {
+        return {
+          ok: true as const,
+          value: {
+            text: JSON.stringify({ opportunities: ideas }),
+            used: STUB_USED,
+            usage: { in: 1, out: 1 },
+          },
+        };
+      },
+      async structured() {
+        throw new Error('unused');
+      },
+    } as unknown as LlmPort;
+
+    const result = await findOpportunities({
+      searchPorts: [port('ddg', [hit(1), hit(2), hit(3)])],
+      queries: ['库存 同步'],
+      llm,
+      plan: {
+        angles: ['库存与订单'],
+        queries: [{ query: '库存 同步', angle: '库存与订单', language: 'zh' }],
+        rationale: 'test',
+        strategy: 'planned',
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.opportunities).toHaveLength(3);
   });
 });

@@ -43,7 +43,10 @@ export const discoverySchema = z.object({
    * shipping. Rejecting it at the schema level turned "no ideas this round" into
    * "your JSON is broken", which sent operators to swap a working model.
    */
-  opportunities: z.array(opportunitySchema).max(8),
+  // Not a product limit: the schema's `max` is only a guard against a runaway
+  // answer. Every idea that passes the evidence gates is shown, so this sits
+  // well above what one round can produce (angles × 2–4).
+  opportunities: z.array(opportunitySchema).max(24),
 });
 
 export type Opportunity = z.infer<typeof opportunitySchema>;

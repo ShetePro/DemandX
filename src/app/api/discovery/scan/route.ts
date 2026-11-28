@@ -51,15 +51,17 @@ type Phase = 'plan' | 'search' | 'filter' | 'model';
 /**
  * One scan's wall clock. Sized from measurements on this machine, not a guess:
  *
- *   plan 36–58s (a race of 4 chain items) + retrieval ≈15s per keyword
- *   (9 keywords ≈ 140s, four of them headed browsers) + analysis 60–120s.
+ *   plan 20–70s (a race of 4 chain items) + retrieval ≈15s per keyword
+ *   (9–11 keywords ≈ 40–150s, four of them headed browsers) + analysis ≈60s
+ *   per angle × 3–5 angles.
  *
- * 300s could not hold those three in sequence: once the plan took 36s and the
- * search 140s, the analysis got a 74s slice and reported a timeout for an
- * answer that needed 100s+. A budget that is too small does not save time, it
- * spends all of it and then fails.
+ * 600s covered that only when every model call answered first try. Measured
+ * with a flaky provider: 5 angles needed retries and the analysis phase ran out
+ * after one angle, so a round that qualified for five directions showed two.
+ * A budget that is too small does not save time, it spends all of it and then
+ * shows less than the evidence supported.
  */
-const SCAN_BUDGET_MS = 600_000;
+const SCAN_BUDGET_MS = 900_000;
 
 /**
  * Share of what is left that a planning attempt may take. Planning is the phase
