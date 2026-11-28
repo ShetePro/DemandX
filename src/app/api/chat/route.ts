@@ -102,16 +102,22 @@ export async function POST(request: Request): Promise<Response> {
       system: `${CHAT_SYSTEM_PROMPT}${runContext}${evidenceContext}`,
       messages: await convertToModelMessages(messages),
       tools,
-      // One retrieval step plus one correction step is enough; a longer loop
-      // costs tokens without improving the answer.
-      stopWhen: stepCountIs(3),
+      // Two tool steps (query_evidence + present_options / start_research) plus
+      // the answer. The cap used to be 3, so a turn that spent all three on
+      // tools ended with evidence cards and no conclusion at all — measured:
+      // reasoning 3262 字, two evidence cards, zero answer text.
+      stopWhen: stepCountIs(5),
       // Reasoning tokens come out of the same budget, and a thinking model can
       // spend thousands of characters before the answer starts: measured 8514 字
       // of reasoning on one reply, whose answer was then cut mid-sentence at
       // 3000. 6k leaves room for the scratchpad plus ≤6 paragraphs.
       maxOutputTokens: 6000,
       // A stuck provider must surface as an error instead of an endless spinner.
-      abortSignal: AbortSignal.timeout(60_000),
+      // 60s cut real turns: one retrieval round (up to two evidence queries at
+      // ~40s each) left no room for the answer, and the page settled with only
+      // tool cards. Measured after the fix: a five-part answer took 170s, so
+      // 180s was one slow hop away from cutting a good reply.
+      abortSignal: AbortSignal.timeout(240_000),
       // Chat bypasses LlmPort, so it records its own tokens; without this the
       // settings panel only counted pipeline calls.
       onFinish: ({ usage }) => {

@@ -241,9 +241,11 @@ export async function scoreS4(ctx: RunContext, deps: ScoreDeps): Promise<StageOu
         {
           profile: 'quality',
           fallbackProfile: 'bulk',
-          timeoutMs: 90_000,
+          // Same reasoning budget as S3: the schema is small, but a thinking model
+    // spends most of the cap before it writes the ordinals.
+    timeoutMs: 150_000,
           // Three ordinals and their ids; the prompt forbids prose.
-          maxOutputTokens: 800,
+          maxOutputTokens: 4000,
         },
       );
       if (!asked.ok) {

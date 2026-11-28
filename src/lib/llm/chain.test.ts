@@ -73,6 +73,36 @@ function makePort(
   });
 }
 
+describe('createLlmPort · thinking-model budget', () => {
+  it('retries the same item with double the cap when it was cut off', async () => {
+    // Run #253: every S3 attempt returned empty content because the thinking
+    // model spent the whole cap on reasoning. Moving to the next provider gave
+    // it the same cap and the same death, so all four failed.
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({
+          choices: [
+            { finish_reason: 'stop', message: { content: '', reasoning_content: '先分组……' } },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(answer('done'));
+
+    const port = makePort([A]);
+    const result = await port.text(PROMPT, { profile: 'bulk', maxOutputTokens: 2500 });
+
+    expect(result.ok).toBe(true);
+    const caps = fetchMock.mock.calls.map((call) => {
+      const body = JSON.parse(String((call[1] as RequestInit).body)) as { max_tokens?: number };
+      return body.max_tokens;
+    });
+    expect(caps).toEqual([2500, 5000]);
+    // One item answered: the chain did not walk to provider B.
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://a.example/v1/chat/completions');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('createLlmPort · text', () => {
   it('returns the first answer when racing, without waiting for a slow item', async () => {
     // A slow primary must not hold the caller hostage while a fallback is ready.

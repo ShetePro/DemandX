@@ -142,6 +142,11 @@ export function MessageParts({
             return null;
           case 'data-evidence':
             return <EvidenceMiniCard key={index} part={part} onOpen={onOpenCitation} />;
+          case 'step-start':
+            // Multi-step tool turns mark each step; they carry no content, so
+            // rendering nothing is correct — warning on them was noise on every
+            // turn that used a tool.
+            return null;
           default:
             warnUnsupportedPart(part.type);
             return null;

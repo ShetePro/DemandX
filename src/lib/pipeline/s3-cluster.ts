@@ -150,10 +150,14 @@ export async function clusterS3(
     profile: 'quality',
     // A slow quality model must not fail the run; the fast chain still clusters.
     fallbackProfile: 'bulk',
-    timeoutMs: 90_000,
-    // MAX_CLUSTERS × (name + positioning + ids) fits well inside this; the cap
-    // stops a model that restates the whole evidence list before answering.
-    maxOutputTokens: 2500,
+    // A 68-row corpus plus a thinking model needs more than 90s: measured run
+    // #253 spent 287s across four attempts and every one of them timed out or
+    // came back empty, so S3 failed with 「模型不可用」 while two hours of the
+    // run's deadline were still unspent.
+    timeoutMs: 180_000,
+    // Thinking tokens come out of the same budget. 2500 was consumed before the
+    // JSON started, which is why the answer arrived as `content: ""`.
+    maxOutputTokens: 6000,
   });
   if (!asked.ok) {
     // Every model failure is terminal here: the only call of the stage failed,

@@ -109,6 +109,42 @@ describe('openai-compatible adapter', () => {
     expect(headers['content-type']).toBe('application/json');
   });
 
+  it('treats a bounded thinking answer with empty content as truncated', async () => {
+    // Measured on every S3 round of run #253: the model filled the token cap with
+    // `reasoning_content` and returned `content: ""`, so the chain reported
+    // 「deepseek: empty」 and S3 failed with every provider "unavailable".
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: { content: '', reasoning_content: '先看证据 id，再决定怎么分组……' },
+            },
+          ],
+        }),
+      ),
+    );
+
+    const result = await complete({ ...REQUEST, maxOutputTokens: 6000 });
+
+    expect(result).toMatchObject({ ok: false, reason: 'truncated' });
+  });
+
+  it('treats finish_reason=length without content as truncated, not empty', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          choices: [{ finish_reason: 'length', message: { content: '' } }],
+        }),
+      ),
+    );
+
+    const result = await complete({ ...REQUEST, maxOutputTokens: 2500 });
+
+    expect(result).toMatchObject({ ok: false, reason: 'truncated' });
+  });
+
   it('classifies an error status without reading the provider body', async () => {
     fetchMock.mockResolvedValueOnce(new Response('{"error":"prompt echoed"}', { status: 401 }));
 

@@ -34,6 +34,9 @@ export function adapterFor(kind: ProviderKind): Adapter {
 }
 
 /** Long enough to ride out a quota window, short enough to notice recovery. */
+/** Ceiling for the one "bigger budget" retry; past this the model is not the problem. */
+const MAX_DOUBLED_OUTPUT_TOKENS = 16_000;
+
 const DEFAULT_COOLDOWN_MS = 5 * 60_000;
 
 /** One item that could not answer, rendered as `provider#model: code`. */
@@ -288,6 +291,29 @@ export function createLlmPort(deps: LlmPortDeps): LlmPort {
     if (!result.ok && result.reason === 'network') {
       await sleep(retryDelayMs);
       result = await call();
+    }
+
+    // A thinking model stops at the token cap mid-reasoning and returns empty
+    // `content`. Swapping to the next provider for that is wrong twice over: the
+    // model is healthy, and the next one has the same budget, so S3 failed with
+    // 「所有 provider 均失败 … empty」 on every round. Give this item one more try
+    // with double the room before the chain moves on.
+    if (!result.ok && result.reason === 'truncated' && maxOutputTokens !== undefined) {
+      const doubled = Math.min(maxOutputTokens * 2, MAX_DOUBLED_OUTPUT_TOKENS);
+      if (doubled > maxOutputTokens) {
+        result = await adapterFor(item.kind)({
+          baseUrl: item.baseUrl,
+          apiKey: key,
+          modelId: item.modelId,
+          prompt,
+          headers: withProviderHeaders(item.baseUrl, item.headers, item.providerName),
+          structured,
+          jsonSchema,
+          maxOutputTokens: doubled,
+          ...(timeoutMs === undefined ? {} : { timeoutMs }),
+          ...(signal === undefined ? {} : { signal }),
+        }).catch(() => ({ ok: false as const, status: 0, reason: 'network' as const, code: 'adapter' }));
+      }
     }
 
     if (!result.ok) {

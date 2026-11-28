@@ -39,7 +39,6 @@ export async function complete(request: AdapterRequest): Promise<AdapterResult> 
   const choice = asRecord(asArray(root?.choices)[0]);
   const message = asRecord(choice?.message);
   const text = asString(message?.content);
-  if (text === undefined || text.trim() === '') return failed('empty');
 
   // `finish_reason: "length"` means the provider cut the answer at the token
   // cap: the text is a *prefix*, so parsing it fails as "not valid JSON" and
@@ -47,6 +46,17 @@ export async function complete(request: AdapterRequest): Promise<AdapterResult> 
   // reason so the caller can retry with a bigger budget instead.
   const finish = asString(choice?.finish_reason);
   if (finish === 'length') return failed('truncated');
+
+  if (text === undefined || text.trim() === '') {
+    // A thinking model spends the same budget on `reasoning_content` before it
+    // writes `content`. When the cap runs out mid-thought the answer arrives as
+    // `content: ""` — measured as 「所有 provider 均失败 … deepseek: empty」 on
+    // every S3 round. That is a budget problem, not a dead provider, so it must
+    // reach the caller as `truncated` and be retried with more room.
+    const reasoning = asString(message?.reasoning_content) ?? asString(message?.reasoning);
+    if (reasoning !== undefined && reasoning.trim() !== '') return failed('truncated');
+    return failed('empty');
+  }
 
   const usage = asRecord(root?.usage);
   return {
