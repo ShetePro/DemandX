@@ -189,7 +189,15 @@ function ChainColumn({
           还没有模型，从下方选择一个加入。
         </p>
       ) : (
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+        // `id` feeds dnd-kit's `aria-describedby`; without it the generated id
+        // differs between the server render and hydration and React logs a
+        // mismatch on every visit to this page.
+        <DndContext
+          id={`chain-${profile}`}
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragEnd={handleDragEnd}
+        >
           <SortableContext items={items.map(keyOf)} strategy={verticalListSortingStrategy}>
             <ol aria-label={`${profile} 链`} className="flex flex-col gap-1.5">
               {items.map((entry, index) => {
