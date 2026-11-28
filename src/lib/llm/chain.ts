@@ -158,12 +158,31 @@ function decode<T>(text: string, schema: z.ZodType<T>): Result<T> {
  * JSON Schema form; `structured` refuses to run rather than silently degrade to
  * an unvalidated text call.
  */
+/**
+ * Keywords a provider may reject outright. `format: date-time` is the measured
+ * case: CommandCode answers 400 「Invalid json schema: field `anyOf`: unknown
+ * variant `date-time`` for every extraction call, so one model could never run
+ * S2. Formats are annotations here — zod validates the real value after the
+ * answer arrives — so dropping them costs nothing.
+ */
+const UNSUPPORTED_SCHEMA_KEYWORDS = ['$schema', 'format', 'examples', 'default'] as const;
+
+function stripKeywords(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(stripKeywords);
+  if (node === null || typeof node !== 'object') return node;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+    if ((UNSUPPORTED_SCHEMA_KEYWORDS as readonly string[]).includes(key)) continue;
+    out[key] = stripKeywords(value);
+  }
+  return out;
+}
+
 function jsonSchemaOf(schema: z.ZodType): Record<string, unknown> | undefined {
   try {
     const json = z.toJSONSchema(schema) as Record<string, unknown>;
-    // Strict providers want the shape, not the draft's `$schema` pointer.
-    delete json.$schema;
-    return json;
+    // Strict providers want the shape, not drafts' unsupported keywords.
+    return stripKeywords(json) as Record<string, unknown>;
   } catch {
     return undefined;
   }

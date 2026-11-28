@@ -73,6 +73,27 @@ function makePort(
   });
 }
 
+describe('createLlmPort · json schema', () => {
+  it('drops format keywords a provider rejects outright', async () => {
+    // Measured: CommandCode answers 400 「Invalid json schema: field `anyOf`:
+    // unknown variant `date-time`` for the extraction schema, so that model
+    // could never run S2 and every page fell through to a slower fallback.
+    fetchMock.mockResolvedValueOnce(answer('{"at":"2026-01-01T00:00:00Z"}'));
+    const schema = z.object({ at: z.iso.datetime().nullable() });
+
+    await makePort([A]).structured(schema, PROMPT, { profile: 'bulk' });
+
+    const body = JSON.parse(String((fetchMock.mock.calls[0]?.[1] as RequestInit).body)) as {
+      response_format?: { json_schema?: { schema?: unknown } };
+    };
+    const sent = JSON.stringify(body.response_format?.json_schema?.schema ?? {});
+    expect(sent).not.toContain('date-time');
+    expect(sent).not.toContain('format');
+    // The shape itself survives: the caller still gets a validated object.
+    expect(sent).toContain('anyOf');
+  });
+});
+
 describe('createLlmPort · thinking-model budget', () => {
   it('retries the same item with double the cap when it was cut off', async () => {
     // Run #253: every S3 attempt returned empty content because the thinking
