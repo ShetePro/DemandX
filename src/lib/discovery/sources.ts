@@ -238,6 +238,15 @@ export function scoreSource(source: DiscoverySource, query: string): number {
   );
 }
 
+/** Host of a URL, or the URL itself when it does not parse. */
+function hostKey(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+}
+
 function normalize(text: string): string {
   return text.toLowerCase().replace(/\s+/g, '');
 }
@@ -288,10 +297,19 @@ export function selectSources(
   candidates: readonly Candidate[],
   limit: number,
   perQuery = 5,
+  /**
+   * How many snippets one site may contribute. Measured round 81: 15 of 20
+   * slots were news.ycombinator.com comments, so a question about Chinese
+   * social platforms was answered from English dev threads while 小红书 and
+   * 知乎 supplied 5. The cap is what makes "the pool covers several platforms"
+   * true rather than a hope about scores.
+   */
+  perHost = 6,
 ): DiscoverySource[] {
   const seenUrls = new Set<string>();
   const fingerprints: bigint[] = [];
   const perQueryCount = new Map<string, number>();
+  const perHostCount = new Map<string, number>();
 
   const scored = candidates.flatMap((candidate) => {
     if (seenUrls.has(candidate.source.url)) return [];
@@ -306,10 +324,16 @@ export function selectSources(
     // a priced crypto ticker under a factory-inspection query is still noise.
     if (relevanceScore(candidate.source, candidate.query) === 0) return [];
 
-    // Keep the sample diverse: one verbose query must not fill every slot.
+    // Keep the sample diverse: one verbose query must not fill every slot...
     const used = perQueryCount.get(candidate.query) ?? 0;
     if (used >= perQuery) return [];
     perQueryCount.set(candidate.query, used + 1);
+
+    // ...and neither may one site, however relevant its comments are.
+    const host = hostKey(candidate.source.url);
+    const hostUsed = perHostCount.get(host) ?? 0;
+    if (hostUsed >= perHost) return [];
+    perHostCount.set(host, hostUsed + 1);
 
     const fingerprint = simhash64(sourceText(candidate.source));
     if (fingerprints.some((stored) => hammingDistance(stored, fingerprint) <= 2)) {

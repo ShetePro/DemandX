@@ -136,6 +136,40 @@ describe('hosts', () => {
 });
 
 describe('selectSources', () => {
+  it('stops one site from filling the pool', () => {
+    // Measured round 81: 15 of 20 snippets were news.ycombinator.com comments
+    // while 小红书/知乎 supplied 5, so a Chinese social-platform question was
+    // answered from English dev threads.
+    const topics = ['视频', '播客', 'letter', '文案', '课程', '选题', '剪辑', '排版'];
+    const hn = Array.from({ length: 15 }, (_unused, index) => {
+      const topic = topics[index % topics.length]!;
+      return candidate(
+        `https://news.ycombinator.com/item?id=${1000 + index}`,
+        `内容创作 ${topic} workflow #${index}`,
+        `愿意付费 for 内容创作 ${topic} tools, edition ${index}`,
+        `内容创作 ${topic}`,
+      );
+    });
+    const xhsNotes = [
+      ['内容创作 排期', '每天想选题到凌晨，求推荐一个内容创作 排期工具，愿意付费'],
+      ['内容创作 剪辑', '剪一条视频四个小时，有没有便宜的内容创作 流水线工具'],
+      ['内容创作 数据', '小红书后台数据看不懂，想要内容创作 复盘看板，愿意付费'],
+      ['内容创作 素材', '素材散在三个硬盘里，找一段配乐要半小时，内容创作 管理工具求推荐'],
+      ['内容创作 分发', '一条内容要手动发五个平台，内容创作 分发工具太贵了'],
+    ];
+    const xhs = xhsNotes.map(([query, snippet], index) =>
+      candidate(`https://www.xiaohongshu.com/explore/${index}`, query!, snippet!, query!),
+    );
+
+    const selected = selectSources([...hn, ...xhs], 20);
+
+    const hosts = selected.map((item) => new URL(item.url).hostname);
+    // Without the cap all 15 HN comments outranked 小红书; with it, HN stops at
+    // the cap and every 小红书 page survives.
+    expect(hosts.filter((host) => host === 'news.ycombinator.com').length).toBeLessThanOrEqual(6);
+    expect(hosts.filter((host) => host === 'www.xiaohongshu.com')).toHaveLength(5);
+  });
+
   it('drops blocked pages and duplicate URLs, keeping the best first', () => {
     const query = '发票 报销';
     const candidates = [
