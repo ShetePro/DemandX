@@ -76,7 +76,8 @@ export async function recordScan(input: {
   plan: DiscoveryPlan;
   /** Queries actually executed, when the scan added fallback probes. */
   queries: readonly string[];
-  result: Pick<DiscoveryResult, 'sources' | 'opportunities' | 'elapsedMs' | 'model'>;
+  /** The whole round as rendered; `scanId` is filled in by the reader. */
+  result: DiscoveryResult;
   trendTitles: readonly string[];
 }): Promise<MemoryResult<number>> {
   try {
@@ -86,6 +87,7 @@ export async function recordScan(input: {
         angles: input.plan.angles,
         queries: [...input.queries],
         sourceUrls: input.result.sources.map((source) => source.url),
+        result: input.result as unknown as Record<string, unknown>,
         opportunities: input.result.opportunities.map((opportunity) => ({
           title: opportunity.title,
           problem: opportunity.problem,
@@ -106,6 +108,36 @@ export async function recordScan(input: {
     return { ok: true, value: row.id };
   } catch (error) {
     return { ok: false, message: storageMessage('写入灵感雷达记忆', error) };
+  }
+}
+
+/**
+ * The last round the page actually rendered, so reopening `/discover` shows it
+ * instead of an empty page — and never re-scans to recover what it just lost.
+ * Returns `null` for rows written before the column existed.
+ */
+export async function loadLatestScan(): Promise<
+  MemoryResult<{ scanId: number; result: DiscoveryResult; createdAt: Date } | null>
+> {
+  try {
+    const rows = await db
+      .select({
+        id: discoveryScans.id,
+        result: discoveryScans.result,
+        createdAt: discoveryScans.createdAt,
+      })
+      .from(discoveryScans)
+      .orderBy(desc(discoveryScans.id))
+      .limit(1);
+    const row = rows[0];
+    if (row === undefined || row.result === null) return { ok: true, value: null };
+    const result = row.result as unknown as DiscoveryResult;
+    return {
+      ok: true,
+      value: { scanId: row.id, result: { ...result, scanId: row.id }, createdAt: row.createdAt },
+    };
+  } catch (error) {
+    return { ok: false, message: storageMessage('读取上一轮雷达扫描', error) };
   }
 }
 

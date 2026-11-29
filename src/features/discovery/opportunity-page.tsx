@@ -58,6 +58,12 @@ const MONETIZATION_LABELS: Readonly<Record<string, string>> = {
 };
 
 export interface OpportunityPageProps {
+  /**
+   * The last finished round, read on the server. Without it a revisit to
+   * `/discover` started a new scan — the results of the previous one were only
+   * in React state and vanished with the page.
+   */
+  initialBatch?: { scanId: number; result: DiscoveryResult; createdAt: string } | undefined;
   /** Injected in tests; the page uses the real server actions by default. */
   find?: (
     excludeUrls: readonly string[],
@@ -85,27 +91,22 @@ export interface OpportunityPageProps {
  * than a dialog can show — provenance, timings, model choice and several
  * opportunities with their quotes all need room to be read side by side.
  */
-/** Suppresses StrictMode's double mount without disabling later visits. */
-const AUTO_SCAN_KEY = 'demandx.radar.autoScanAt';
-const AUTO_SCAN_DEDUPE_MS = 10_000;
-
-/**
- * StrictMode's remount pair arrives within a few milliseconds. A second visit
- * is minutes away, so a window narrower than any human navigation separates
- * "same mount, torn down and re-run" from "the operator came back".
- */
-const STRICT_MODE_REMOUNT_MS = 250;
-
 export function OpportunityPage({
+  initialBatch,
   find = streamDiscoveryScan,
   start = startDiscoveredResearchAction,
 }: OpportunityPageProps) {
   const router = useRouter();
-  /** Finished scans, oldest first; a rescan appends instead of replacing. */
-  const [batches, setBatches] = useState<DiscoveryResult[]>([]);
+  /**
+   * Finished scans, oldest first; a rescan appends instead of replacing. Seeded
+   * with the stored round so navigation away and back keeps the results.
+   */
+  const [batches, setBatches] = useState<DiscoveryResult[]>(
+    initialBatch === undefined ? [] : [initialBatch.result],
+  );
   /** Empty means "let the model plan"; otherwise the scan must use these. */
   const [directions, setDirections] = useState<string[]>([]);
-  const [scanning, setScanning] = useState(true);
+  const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<{
     code: string;
     message: string;
@@ -120,7 +121,9 @@ export function OpportunityPage({
   const scanInFlight = useRef(false);
   const skeletonRef = useRef<HTMLDivElement | null>(null);
   /** URLs shown by earlier scans this visit; the next scan excludes them. */
-  const seenUrls = useRef<string[]>([]);
+  const seenUrls = useRef<string[]>(
+    initialBatch === undefined ? [] : initialBatch.result.sources.map((source) => source.url),
+  );
 
   async function scan(): Promise<void> {
     if (scanInFlight.current) return;
@@ -161,32 +164,6 @@ export function OpportunityPage({
       if (id === requestId.current) setScanning(false);
     }
   }
-
-  // One scan per visit, started on the next tick: the route itself is the
-  // action, and deferring keeps the mount render free of a state write.
-  useEffect(() => {
-    // The dedupe key belongs to the scan that actually ran, not to the mount
-    // that was cancelled: StrictMode tears down the first mount before its
-    // timer fires, so a key written at mount time would suppress the only real
-    // scan and leave the spinner up forever. So:
-    //   - a live scan this page started          -> keep it, do nothing
-    //   - a remount microseconds after a cleanup -> scan (the first never ran)
-    //   - a genuine second visit                  -> keep the 10s guard
-    if (scanInFlight.current) return;
-
-    try {
-      const last = Number(sessionStorage.getItem(AUTO_SCAN_KEY) ?? 0);
-      const since = Date.now() - last;
-      const remount = since >= 0 && since < STRICT_MODE_REMOUNT_MS;
-      if (!remount && since < AUTO_SCAN_DEDUPE_MS) return;
-      sessionStorage.setItem(AUTO_SCAN_KEY, String(Date.now()));
-    } catch {
-      // Private mode: fall through and scan once.
-    }
-    const timer = setTimeout(() => void scan(), 0);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- scan is stable per visit
-  }, []);
 
   useEffect(() => {
     if (!scanning) return;
@@ -257,7 +234,12 @@ export function OpportunityPage({
           </p>
         </div>
 
-        <ScanButton scanning={scanning} onScan={() => void scan()} />
+        {/* One action per state: the empty panel owns the first scan, the
+            results list owns the rescan. Two buttons named 「开始扫描」 would
+            read as two different things to a screen reader. */}
+        {batches.length > 0 ? (
+          <ScanButton scanning={scanning} started onScan={() => void scan()} />
+        ) : null}
       </header>
 
       <DirectionPicker
@@ -269,6 +251,10 @@ export function OpportunityPage({
         onAdd={addDirection}
         onRemove={removeDirection}
       />
+
+      {batches.length === 0 && !scanning && error === null ? (
+        <EmptyRadar onScan={() => void scan()} />
+      ) : null}
 
       {batches.length === 0 && scanning ? (
         <Scanning elapsedMs={elapsed} phrase={phrase} step={step} />
@@ -350,6 +336,7 @@ export function OpportunityPage({
         <div className="flex justify-center">
           <ScanButton
             scanning={scanning}
+            started
             onScan={() => void scan()}
             ariaLabel="再扫一轮（列表底部）"
           />
@@ -366,6 +353,63 @@ export function OpportunityPage({
   );
 }
 
+/**
+ * The first screen, before any round exists. It has to answer three questions
+ * without a click: what the radar reads, how long it takes, and what comes
+ * back. The button is the only action, because scanning is now the operator's
+ * call — the page used to fire one on mount, which spent a model round and a
+ * browser session on every accidental visit.
+ */
+function EmptyRadar({ onScan }: { onScan: () => void }) {
+  return (
+    <section className="flex flex-col items-center gap-6 rounded-2xl border border-border bg-surface px-6 py-10 text-center">
+      <span className="grid size-16 place-items-center rounded-2xl bg-accent-soft text-accent">
+        <Radar className="size-7" aria-hidden="true" />
+      </span>
+
+      <div className="flex max-w-xl flex-col gap-2">
+        <h2 className="text-base font-semibold text-fg">还没有扫描过，准备好就开一轮</h2>
+        <p className="text-sm leading-6 text-muted">
+          雷达会按最近热点规划 3–6 个角度，在各平台搜「抱怨 / 求推荐 / 付费线索」，再由模型筛出能一个人两周内启动的方向。
+          每条方向都带原始链接和原话，你可以逐条核对。
+        </p>
+      </div>
+
+      <ol className="grid w-full max-w-2xl gap-2 text-left sm:grid-cols-3">
+        {[
+          { title: '规划角度', body: '读 HN / Reddit 等近期热点，加上历史扫描，决定这轮看哪些方向。' },
+          { title: '检索片段', body: '逐条搜索中英文公开片段，四个登录平台用你自己的浏览器会话。' },
+          { title: '筛选方向', body: '模型只引用检索到的原文，编造的链接会被丢弃。' },
+        ].map((item, index) => (
+          <li key={item.title} className="rounded-xl border border-border bg-surface-2/40 px-3.5 py-3">
+            <p className="flex items-center gap-2 text-[13px] font-medium text-fg">
+              <span className="grid size-5 place-items-center rounded-full bg-accent-soft text-[11px] text-accent">
+                {index + 1}
+              </span>
+              {item.title}
+            </p>
+            <p className="mt-1.5 text-[11.5px] leading-5 text-muted">{item.body}</p>
+          </li>
+        ))}
+      </ol>
+
+      <div className="flex flex-col items-center gap-2">
+        <button
+          type="button"
+          onClick={onScan}
+          className="flex h-10 items-center gap-2 rounded-lg bg-accent px-5 text-[13.5px] font-medium text-on-accent transition-opacity hover:opacity-90"
+        >
+          <Sparkles className="size-4" aria-hidden="true" />
+          开始扫描
+        </button>
+        <p className="text-[11px] text-faint">
+          一轮约 4–15 分钟，取决于模型快慢；扫描中可以离开，回来后结果会保留。
+        </p>
+      </div>
+    </section>
+  );
+}
+
 function formatElapsed(ms: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
@@ -373,10 +417,13 @@ function formatElapsed(ms: number): string {
 /** One action, two places: header and the end of the results list. */
 function ScanButton({
   scanning,
+  started,
   onScan,
   ariaLabel,
 }: {
   scanning: boolean;
+  /** True once a round is on screen: the button then reads 「再扫一轮」. */
+  started: boolean;
   onScan: () => void;
   ariaLabel?: string;
 }) {
@@ -389,7 +436,7 @@ function ScanButton({
       className="flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-[13px] text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:opacity-50"
     >
       <RefreshCw className={cn('size-3.5', scanning && 'animate-spin')} aria-hidden="true" />
-      {scanning ? '扫描中…' : '再扫一轮'}
+      {scanning ? '扫描中…' : started ? '再扫一轮' : '开始扫描'}
     </button>
   );
 }

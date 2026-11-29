@@ -230,13 +230,6 @@ export async function POST(request: Request): Promise<Response> {
             const newUrls = result.value.sources.filter((source) => !excluded.has(source.url)).length;
             const total = result.value.sources.length;
 
-            const stored = await recordScan({
-              plan,
-              queries: executed,
-              result: result.value,
-              trendTitles,
-            });
-
             const socialQueries = (
               ['zhihu', 'xiaohongshu', 'douyin', 'twitter'] as const
             ).flatMap((platform) => {
@@ -246,8 +239,10 @@ export async function POST(request: Request): Promise<Response> {
               return query === undefined ? [] : [{ platform, query: socialQueryFor(platform, query) }];
             });
 
-            const value: DiscoveryResult = {
-              scanId: stored.ok ? stored.value : null,
+            // Built before the insert so the row stores exactly what the page
+            // renders: reopening `/discover` replays this instead of scanning.
+            const draft: DiscoveryResult = {
+              scanId: null,
               ...result.value,
               queries: executed,
               socialQueries,
@@ -257,6 +252,16 @@ export async function POST(request: Request): Promise<Response> {
               novelty: { newUrls, total, ratio: total === 0 ? 0 : newUrls / total },
               avoided: attemptMemory.excludedUrls.length,
               providers: result.value.providers,
+            };
+            const stored = await recordScan({
+              plan,
+              queries: executed,
+              result: draft,
+              trendTitles,
+            });
+            const value: DiscoveryResult = {
+              ...draft,
+              scanId: stored.ok ? stored.value : null,
             };
             send({ type: 'result', value });
             return;

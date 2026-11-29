@@ -20,6 +20,13 @@ export const discoveryScans = pgTable('discovery_scans', {
     .notNull(),
   /** Trend headlines that steered this scan, so a repeat can be explained. */
   trendTitles: jsonb('trend_titles').$type<string[]>().notNull(),
+  /**
+   * The whole round as the page rendered it, so reopening `/discover` shows the
+   * last scan instead of a blank page (and does not have to scan again to do
+   * it). `opportunities` above stays the memory/novelty copy: it is the smaller
+   * `{title, problem, angle, fingerprint}` shape the planner reads.
+   */
+  result: jsonb('result').$type<Record<string, unknown> | null>(),
   /** `planned` = the model chose the angles, `fallback` = the static pool did. */
   strategy: text('strategy').notNull(),
   model: text('model'),

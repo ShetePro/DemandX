@@ -2,8 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import type * as ClientModule from '@/lib/db/client';
 import type * as MemoryModule from './memory';
-import type { DiscoveryValue } from './find';
-import type { DiscoveryPlan } from './types';
+import type { DiscoveryPlan, DiscoveryResult } from './types';
 
 const TEST_DATABASE_URL = process.env.TEST_DATABASE_URL?.trim() ?? '';
 
@@ -40,7 +39,7 @@ const PLAN: DiscoveryPlan = {
   rationale: '热点集中在排班与库存。',
 };
 
-const VALUE: DiscoveryValue = {
+const VALUE: DiscoveryResult = {
   socialIssues: [],
   sources: [
     { url: 'https://example.com/a', title: 'A', snippet: 'a', platform: 'hn' },
@@ -64,6 +63,15 @@ const VALUE: DiscoveryValue = {
   providers: ['hn'],
   elapsedMs: 1200,
   model: 'stub',
+  // The page replays this row, so a stored round carries the whole result.
+  scanId: null,
+  angles: ['诊所排班', '门店库存'],
+  rationale: '热点集中在排班与库存。',
+  strategy: 'planned',
+  novelty: { newUrls: 2, total: 2, ratio: 1 },
+  avoided: 0,
+  queries: ['诊所 排班 excel', 'retail inventory spreadsheet'],
+  socialQueries: [],
 };
 
 suite('discovery memory', () => {
@@ -111,6 +119,37 @@ suite('discovery memory', () => {
     });
     expect(loaded.value.excludedUrls).toEqual(['https://example.com/a', 'https://example.com/b']);
     expect(memory.priorFingerprints(loaded.value)).toHaveLength(1);
+  });
+
+  it('replays the last round so a revisit does not need a new scan', async () => {
+    const stored = await memory.recordScan({
+      plan: PLAN,
+      queries: PLAN.queries.map((item) => item.query),
+      result: VALUE,
+      trendTitles: [],
+    });
+    if (!stored.ok) throw new Error(stored.message);
+
+    const latest = await memory.loadLatestScan();
+    expect(latest.ok).toBe(true);
+    if (!latest.ok) return;
+    expect(latest.value?.scanId).toBe(stored.value);
+    // The page renders this straight from the row, so the round has to survive
+    // the round-trip: sources, opportunities and the scan they belong to.
+    expect(latest.value?.result.scanId).toBe(stored.value);
+    expect(latest.value?.result.opportunities[0]?.title).toBe('诊所排班助手');
+    expect(latest.value?.result.sources.map((source) => source.url)).toEqual([
+      'https://example.com/a',
+      'https://example.com/b',
+    ]);
+    expect(latest.value?.result.novelty).toEqual({ newUrls: 2, total: 2, ratio: 1 });
+  });
+
+  it('returns null instead of inventing a round when nothing was stored', async () => {
+    const latest = await memory.loadLatestScan();
+    expect(latest.ok).toBe(true);
+    if (!latest.ok) return;
+    expect(latest.value).toBeNull();
   });
 
   it('remembers adopted directions with their thread', async () => {
