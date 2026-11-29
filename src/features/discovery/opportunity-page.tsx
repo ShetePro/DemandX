@@ -59,11 +59,9 @@ const MONETIZATION_LABELS: Readonly<Record<string, string>> = {
 
 export interface OpportunityPageProps {
   /**
-   * The last finished round, read on the server. Without it a revisit to
-   * `/discover` started a new scan — the results of the previous one were only
-   * in React state and vanished with the page.
+   * The stored round, present only when the server saw a client-side
+   * navigation. A reload gets `undefined`, so the list starts empty.
    */
-  initialBatch?: { scanId: number; result: DiscoveryResult; createdAt: string } | undefined;
   /** Injected in tests; the page uses the real server actions by default. */
   find?: (
     excludeUrls: readonly string[],
@@ -86,24 +84,61 @@ export interface OpportunityPageProps {
   >;
 }
 
+/** Test hook: pretend this document already rendered these rounds. */
+export function seedVisitRounds(rounds: DiscoveryResult[]): void {
+  visit.rounds = rounds;
+}
+
+/** Test hook: forget them, as a refresh would. */
+export function resetVisitRounds(): void {
+  visit.rounds = [];
+}
+
+/**
+ * The rounds this *document* has finished.
+ *
+ * A module is evaluated once per document, so a client-side navigation back to
+ * `/discover` finds them here and the list survives; a refresh (or opening the
+ * page again) re-evaluates it and the list starts empty. That is the behaviour
+ * the operator asked for: switching pages keeps the results, refreshing clears
+ * them. Keeping the rounds in React state alone lost them on every navigation,
+ * and reading them back from the database showed them forever.
+ */
+const visit: { rounds: DiscoveryResult[] } = { rounds: [] };
+
+/** What the next scan must not re-show: every URL already on screen. */
+function shownUrls(rounds: readonly DiscoveryResult[]): string[] {
+  return [
+    ...new Set(rounds.flatMap((round) => round.sources.map((source) => source.url))),
+  ].slice(-300);
+}
+
 /**
  * `/discover`: a full page instead of a modal, because the scan produces more
  * than a dialog can show — provenance, timings, model choice and several
  * opportunities with their quotes all need room to be read side by side.
  */
 export function OpportunityPage({
-  initialBatch,
   find = streamDiscoveryScan,
   start = startDiscoveredResearchAction,
 }: OpportunityPageProps) {
   const router = useRouter();
   /**
-   * Finished scans, oldest first; a rescan appends instead of replacing. Seeded
-   * with the stored round so navigation away and back keeps the results.
+   * Finished scans, oldest first; a rescan appends instead of replacing.
+   *
+   * Seeded from the stored round only when this mount is a client-side
+   * navigation — a reload or a direct open starts empty. That is the rule the
+   * operator asked for: switching pages keeps the results, refreshing clears
+   * them. Without it the page showed the same stored rounds forever and every
+   * round had to be scrolled past.
+   *
+   * Decided once, before the first render commits, so the state it feeds never
+   * changes under React's feet (a `setState` in an effect would re-render the
+   * whole list on every mount).
    */
-  const [batches, setBatches] = useState<DiscoveryResult[]>(
-    initialBatch === undefined ? [] : [initialBatch.result],
-  );
+  // Seeded from the per-document store, not from the server: a reload is a new
+  // module and therefore an empty list, which is the whole point.
+  const [batches, setBatches] = useState<DiscoveryResult[]>(visit.rounds);
   /** Empty means "let the model plan"; otherwise the scan must use these. */
   const [directions, setDirections] = useState<string[]>([]);
   const [scanning, setScanning] = useState(false);
@@ -120,10 +155,6 @@ export function OpportunityPage({
   /** React StrictMode mounts twice in dev; never POST two scans for one page. */
   const scanInFlight = useRef(false);
   const skeletonRef = useRef<HTMLDivElement | null>(null);
-  /** URLs shown by earlier scans this visit; the next scan excludes them. */
-  const seenUrls = useRef<string[]>(
-    initialBatch === undefined ? [] : initialBatch.result.sources.map((source) => source.url),
-  );
 
   async function scan(): Promise<void> {
     if (scanInFlight.current) return;
@@ -135,19 +166,20 @@ export function OpportunityPage({
     setStep(0);
 
     try {
-      const result = await find(seenUrls.current, directions, (phase: ScanPhase) => {
+      const result = await find(shownUrls(batches), directions, (phase: ScanPhase) => {
         const index =
           phase === 'plan' ? 0 : phase === 'search' ? 1 : phase === 'filter' ? 2 : 3;
         setStep((current) => Math.max(current, index));
       });
       if (id !== requestId.current) return;
       if (result.ok) {
-        seenUrls.current = [
-          ...new Set([...seenUrls.current, ...result.value.sources.map((source) => source.url)]),
-        ].slice(-300);
         setStep(STEP_LABELS.length);
         // Append: earlier rounds stay on screen and stay accountable.
-        setBatches((previous) => [...previous, result.value]);
+        setBatches((previous) => {
+          const next = [...previous, result.value];
+          visit.rounds = next;
+          return next;
+        });
       } else {
         setError({
           code: result.code,

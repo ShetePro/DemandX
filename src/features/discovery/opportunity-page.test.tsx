@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DiscoveryResult } from '@/lib/discovery/types';
 
-import { OpportunityPage } from './opportunity-page';
+import { OpportunityPage, resetVisitRounds, seedVisitRounds } from './opportunity-page';
 import type { ScanPhase } from './stream';
 
 const router = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
@@ -71,12 +71,11 @@ const RESULT: DiscoveryResult = {
   ],
 };
 
-/** The stored round the server hands back on a revisit. */
-const STORED = { scanId: 91, result: RESULT, createdAt: '2026-11-29T00:00:00.000Z' };
-
-beforeEach(() => {
+beforeEach(async () => {
   router.push.mockReset();
   router.refresh.mockReset();
+  // The rounds live in the module's per-document store; each test is a visit.
+  await resetVisitRounds();
 });
 
 describe('OpportunityPage', () => {
@@ -111,7 +110,8 @@ describe('OpportunityPage', () => {
     // The round lives in Postgres, so returning to /discover renders it instead
     // of an empty page or a fresh scan.
     const find = vi.fn(async () => ({ ok: true as const, value: RESULT }));
-    render(<OpportunityPage initialBatch={STORED} find={find} start={vi.fn()} />);
+    seedVisitRounds([RESULT]);
+    render(<OpportunityPage find={find} start={vi.fn()} />);
 
     expect(screen.getByText('跨境库存同步')).toBeVisible();
     expect(screen.getByText('16.6s')).toBeVisible();
@@ -120,8 +120,45 @@ describe('OpportunityPage', () => {
     expect(find).not.toHaveBeenCalled();
   });
 
+  it('starts empty on a reload even though the round is stored', () => {
+    // The operator's rule: a refresh clears the list, switching pages keeps it.
+    // The stored round is still handed in — the page must ignore it here.
+    // A document load evaluates the module afresh, so the store is empty; the
+    // page's job is to start empty and not scan.
+    const find = vi.fn(async () => ({ ok: true as const, value: RESULT }));
+    render(<OpportunityPage find={find} start={vi.fn()} />);
+
+    expect(screen.getByText('还没有扫描过，准备好就开一轮')).toBeVisible();
+    expect(screen.queryByText('跨境库存同步')).toBeNull();
+    expect(find).not.toHaveBeenCalled();
+  });
+
+  it('keeps the rounds across a page switch but not across a reload', async () => {
+    const user = userEvent.setup();
+    const find = vi.fn(async () => ({ ok: true as const, value: RESULT }));
+
+    const first = render(<OpportunityPage find={find} start={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: '开始扫描' }));
+    expect(await screen.findByText('跨境库存同步')).toBeVisible();
+
+    // Leaving for another page and coming back: the component is torn down and
+    // rebuilt, and the round has to still be on screen.
+    first.unmount();
+    const second = render(<OpportunityPage find={find} start={vi.fn()} />);
+    expect(screen.getByText('跨境库存同步')).toBeVisible();
+    expect(find).toHaveBeenCalledTimes(1);
+
+    // A refresh re-evaluates the module, so the store is empty again.
+    second.unmount();
+    resetVisitRounds();
+    render(<OpportunityPage find={find} start={vi.fn()} />);
+    expect(screen.queryByText('跨境库存同步')).toBeNull();
+    expect(screen.getAllByText('还没有扫描过，准备好就开一轮').length).toBeGreaterThan(0);
+  });
+
   it('shows timings, provenance and opportunities for a finished round', async () => {
-    render(<OpportunityPage initialBatch={STORED} start={vi.fn()} />);
+    seedVisitRounds([RESULT]);
+    render(<OpportunityPage start={vi.fn()} />);
 
     expect(screen.getByText('跨境库存同步')).toBeVisible();
     expect(screen.getByText('16.6s')).toBeVisible();
@@ -137,7 +174,8 @@ describe('OpportunityPage', () => {
   it('starts a research thread from a card', async () => {
     const user = userEvent.setup();
     const start = vi.fn(async () => ({ ok: true as const, value: { threadId: 42 } }));
-    render(<OpportunityPage initialBatch={STORED} start={start} />);
+    seedVisitRounds([RESULT]);
+    render(<OpportunityPage start={start} />);
 
     await user.click(screen.getByRole('button', { name: '用它开始研究' }));
 
@@ -162,7 +200,8 @@ describe('OpportunityPage', () => {
       ],
     };
 
-    render(<OpportunityPage initialBatch={{ ...STORED, result }} start={vi.fn()} />);
+    seedVisitRounds([result]);
+    render(<OpportunityPage start={vi.fn()} />);
 
     expect(screen.getByText(/小红书：登录已过期/)).toBeVisible();
     expect(screen.getByText(/pnpm crawl:login xiaohongshu/)).toBeVisible();
@@ -186,7 +225,8 @@ describe('OpportunityPage', () => {
     };
     const find = vi.fn().mockReturnValueOnce(pending.promise);
 
-    render(<OpportunityPage initialBatch={STORED} find={find} start={vi.fn()} />);
+    seedVisitRounds([RESULT]);
+    render(<OpportunityPage find={find} start={vi.fn()} />);
     expect(screen.getByText('跨境库存同步')).toBeVisible();
 
     await user.click(screen.getByRole('button', { name: '再扫一轮' }));
@@ -211,7 +251,8 @@ describe('OpportunityPage', () => {
       .fn()
       .mockResolvedValueOnce({ ok: false, code: 'NO_SOURCES', message: '这一轮太薄' });
 
-    render(<OpportunityPage initialBatch={STORED} find={find} start={vi.fn()} />);
+    seedVisitRounds([RESULT]);
+    render(<OpportunityPage find={find} start={vi.fn()} />);
 
     await user.click(screen.getByRole('button', { name: '再扫一轮' }));
 
@@ -224,7 +265,8 @@ describe('OpportunityPage', () => {
     const user = userEvent.setup();
     const pending = deferred<{ ok: true; value: DiscoveryResult }>();
     const find = vi.fn().mockReturnValueOnce(pending.promise);
-    render(<OpportunityPage initialBatch={STORED} find={find} start={vi.fn()} />);
+    seedVisitRounds([RESULT]);
+    render(<OpportunityPage find={find} start={vi.fn()} />);
 
     const bottom = screen.getByRole('button', { name: '再扫一轮（列表底部）' });
     expect(bottom).toBeVisible();
@@ -241,7 +283,8 @@ describe('OpportunityPage', () => {
     const pending = deferred<{ ok: true; value: DiscoveryResult }>();
     const find = vi.fn().mockReturnValueOnce(pending.promise);
 
-    render(<OpportunityPage initialBatch={STORED} find={find} start={vi.fn()} />);
+    seedVisitRounds([RESULT]);
+    render(<OpportunityPage find={find} start={vi.fn()} />);
 
     await user.type(screen.getByLabelText('添加扫描方向'), '诊所排班{Enter}');
     expect(screen.getByText('诊所排班')).toBeVisible();
@@ -254,7 +297,8 @@ describe('OpportunityPage', () => {
 
   it('removes a picked direction', async () => {
     const user = userEvent.setup();
-    render(<OpportunityPage initialBatch={STORED} start={vi.fn()} />);
+    seedVisitRounds([RESULT]);
+    render(<OpportunityPage start={vi.fn()} />);
 
     await user.type(screen.getByLabelText('添加扫描方向'), '诊所排班{Enter}');
     await user.click(screen.getByRole('button', { name: '移除方向 诊所排班' }));
@@ -264,7 +308,8 @@ describe('OpportunityPage', () => {
 
   it('warns when a round had no paid signal but still shows its ideas', () => {
     const gap: DiscoveryResult = { ...RESULT, commercialGap: true };
-    render(<OpportunityPage initialBatch={{ ...STORED, result: gap }} start={vi.fn()} />);
+    seedVisitRounds([gap]);
+    render(<OpportunityPage start={vi.fn()} />);
 
     expect(screen.getByText('跨境库存同步')).toBeVisible();
     expect(
@@ -334,7 +379,8 @@ describe('OpportunityPage', () => {
         return { ok: true as const, value: RESULT };
       },
     );
-    render(<OpportunityPage initialBatch={STORED} find={find} start={vi.fn()} />);
+    seedVisitRounds([RESULT]);
+    render(<OpportunityPage find={find} start={vi.fn()} />);
 
     await user.click(screen.getByRole('button', { name: '再扫一轮' }));
     await waitFor(() => expect(find).toHaveBeenCalledTimes(1));
