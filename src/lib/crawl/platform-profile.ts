@@ -109,6 +109,64 @@ export function isProfileLocked(profileDir: string): boolean {
   return false;
 }
 
+/** The process Chrome recorded in `SingletonLock`, if the file says anything. */
+export function profileLockHolder(profileDir: string): { pid: number } | null {
+  try {
+    const target = readlinkSync(path.join(profileDir, 'SingletonLock'));
+    const pid = Number(target.slice(target.lastIndexOf('-') + 1));
+    return Number.isInteger(pid) && pid > 0 ? { pid } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Close the browser that holds a profile.
+ *
+ * A headed search or login window that outlives its scan (a killed server, a
+ * crash) keeps `SingletonLock` alive, and `isProfileLocked` then skips that
+ * platform on every later scan. Measured: three profiles were held by Chrome
+ * processes two days old, so 知乎 / 小红书 / X silently contributed nothing to
+ * every radar round while the UI only showed 抖音's selector warning.
+ *
+ * The PID comes from a file, so it is verified twice before any signal: the
+ * caller passes the profile directory the holder must appear in, and the process
+ * must still be running. A recycled PID is refused rather than killed.
+ */
+export async function releaseProfileLock(
+  profileDir: string,
+): Promise<{ ok: true; pid: number } | { ok: false; reason: string }> {
+  const holder = profileLockHolder(profileDir);
+  if (holder === null) return { ok: false, reason: '没有找到占用该档案的进程' };
+
+  const { execFile } = await import('node:child_process');
+  const command = await new Promise<string | null>((resolve) => {
+    execFile('ps', ['-p', String(holder.pid), '-o', 'command='], (error, stdout) => {
+      resolve(error === null ? stdout : null);
+    });
+  });
+  if (command === null) return { ok: false, reason: `进程 ${holder.pid} 已不在运行` };
+  // Chrome always receives `--user-data-dir=<profileDir>`; anything else wearing
+  // this pid is a different program and must not be touched.
+  if (!command.includes(profileDir)) {
+    return { ok: false, reason: `进程 ${holder.pid} 不是这个档案的浏览器，未结束` };
+  }
+
+  try {
+    process.kill(holder.pid, 'SIGTERM');
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'ESRCH') return { ok: false, reason: `结束进程 ${holder.pid} 失败（${code ?? 'unknown'}）` };
+  }
+
+  // Chrome releases the lock on exit; give it a moment, then report honestly.
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    await new Promise((done) => setTimeout(done, 250));
+    if (!isProfileLocked(profileDir)) return { ok: true, pid: holder.pid };
+  }
+  return { ok: false, reason: `进程 ${holder.pid} 收到了结束信号但仍占用档案` };
+}
+
 /**
  * Where the login window opens. A platform's *login entry*, not its home page:
  * the home feed loads for guests too, so the operator could browse for minutes,

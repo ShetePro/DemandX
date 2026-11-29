@@ -5,7 +5,11 @@ import { spawn } from 'node:child_process';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 
-import { isProfileLocked, PLATFORM_LOGIN_URLS } from '@/lib/crawl/platform-profile';
+import {
+  isProfileLocked,
+  PLATFORM_LOGIN_URLS,
+  releaseProfileLock,
+} from '@/lib/crawl/platform-profile';
 import { detectLogin, type LoginCheck } from '@/lib/crawl/login-check';
 import {
   platformProfileDir,
@@ -58,6 +62,27 @@ const platformSchema = z
   .regex(/^[a-z0-9][a-z0-9._-]*$/i, '平台名只能包含字母、数字、点、下划线和连字符');
 
 const runIdSchema = z.number().int('runId 必须是整数').positive('runId 必须为正数');
+
+/**
+ * End the browser that still holds a platform profile.
+ *
+ * A scan or login window that outlives its run leaves `SingletonLock` behind,
+ * and every later scan then skips that platform with only a log line. Measured:
+ * three profiles were held by two-day-old Chrome processes, so 知乎 / 小红书 /
+ * X contributed nothing to the radar while the UI looked healthy.
+ */
+export async function releaseProfileAction(
+  platform: unknown,
+): Promise<CrawlActionResult<{ pid: number }>> {
+  const parsed = platformSchema.safeParse(platform);
+  if (!parsed.success) return failure('VALIDATION_FAILED', formatIssues(parsed.error));
+
+  const released = await releaseProfileLock(platformProfileDir(parsed.data));
+  if (!released.ok) return failure('SESSION_LOCKED', released.reason);
+
+  revalidatePath(CRAWL_PATH);
+  return { ok: true, value: { pid: released.pid } };
+}
 
 /**
  * Start `pnpm crawl:login <platform>` detached and return immediately. The

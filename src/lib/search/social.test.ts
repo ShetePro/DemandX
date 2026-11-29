@@ -49,6 +49,18 @@ describe('emptyResultReason', () => {
     expect(emptyResultReason('https://x.com/i/flow/login', '')).toBe('login');
   });
 
+  it('reads the 抖音 login gate as a session problem, not a broken selector', () => {
+    // Measured: the search page answered 「登录后即可搜索更多精彩视频 / 扫码登录」
+    // while the log said 「0 hits and no login wall; the item selector may be
+    // stale」, which points the operator at a code fix they cannot make.
+    expect(
+      emptyResultReason(
+        'https://www.douyin.com/search/%E5%88%9B%E4%B8%9A',
+        '开启读屏标签 精选 推荐 登录 综合 视频 筛选 登录后即可搜索更多精彩视频 扫码登录 验证码登录',
+      ),
+    ).toBe('login');
+  });
+
   it('blames the selector when the page rendered but matches nothing', () => {
     expect(
       emptyResultReason('https://www.douyin.com/search/x', '精选 推荐 AI抖音 关注 朋友'),

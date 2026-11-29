@@ -11,7 +11,12 @@ import { formatRelativeTime } from '@/lib/utils/format';
 
 import type { LoginCheck } from '@/lib/crawl/login-check';
 
-import { checkLoginAction, getSessionStatusAction, startLoginAction } from './actions';
+import {
+  checkLoginAction,
+  getSessionStatusAction,
+  releaseProfileAction,
+  startLoginAction,
+} from './actions';
 import { PLATFORM_LABELS } from './platforms';
 
 const STATE_LABEL: Readonly<Record<SessionState, string>> = {
@@ -70,6 +75,30 @@ export function PlatformCard({
       setChecking(false);
     }
   }, [platform]);
+
+  /**
+   * A profile can be held by a browser that outlived its scan (a killed server,
+   * a crashed window). The card says who holds it, and this ends that process
+   * after the action re-checks that it really is this profile's Chrome.
+   */
+  async function release() {
+    setMessage(null);
+    setChecking(true);
+    try {
+      const result = await releaseProfileAction(platform);
+      if (!result.ok) {
+        setMessage(result.message);
+        toast.error(result.message);
+        return;
+      }
+      const refreshed = await getSessionStatusAction(platform);
+      if (refreshed.ok) setStatus(refreshed.value);
+      setMessage(`已结束占用该档案的浏览器（pid ${result.value.pid}），现在可以扫描或重新登录。`);
+      toast.success(`已释放 ${label} 的档案`);
+    } finally {
+      setChecking(false);
+    }
+  }
 
   async function start() {
     setMessage(null);
@@ -211,6 +240,19 @@ export function PlatformCard({
                 : '未检测到任何该站点的 cookie：登录窗口没有真正打开过这个网站'
               : `无法检测：${login.message ?? '浏览器配置被占用'}`}
         </p>
+      ) : null}
+
+      {status.locked ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning-soft px-2.5 py-1.5">
+          <span className="text-[11px] text-warning">
+            {status.holderPid === undefined
+              ? '浏览器正在占用这个档案，扫描会跳过该平台'
+              : `进程 ${status.holderPid} 仍占用这个档案，扫描会跳过该平台`}
+          </span>
+          <Button size="sm" variant="ghost" onClick={() => void release()} disabled={checking}>
+            {checking ? '处理中…' : '结束占用进程'}
+          </Button>
+        </div>
       ) : null}
 
       {message ? (

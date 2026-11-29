@@ -2,7 +2,7 @@ import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-import { browserRoot, isProfileLocked } from './platform-profile';
+import { browserRoot, isProfileLocked, profileLockHolder } from './platform-profile';
 
 /** Platforms the crawl settings page offers a login button for. */
 export const PLATFORMS = ['xiaohongshu', 'douyin', 'zhihu', 'twitter'] as const;
@@ -32,6 +32,8 @@ export interface SessionStatus {
    * UI needs the lock to know when the window actually closed.
    */
   locked: boolean;
+  /** PID of the browser holding the profile, when the lock names one. */
+  holderPid?: number;
 }
 
 /** Directory names must not escape the browser root. */
@@ -91,6 +93,10 @@ export async function readSessionStatus(
     state: fresh ? 'active' : 'stale',
     profileDir,
     lastUsedAt,
-    locked: isProfileLocked(profileDir),
+    ...(() => {
+      const locked = isProfileLocked(profileDir);
+      const holder = locked ? profileLockHolder(profileDir) : null;
+      return holder === null ? { locked } : { locked, holderPid: holder.pid };
+    })(),
   };
 }

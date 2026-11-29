@@ -150,7 +150,8 @@ interface RawItem {
  * 「登录后查看搜索结果」 while staying on the same URL, so the final-URL check
  * alone misses it and the port would report "0 hits" as if the query were empty.
  */
-const LOGIN_WALL_TEXT = /登录后查看|请先登录|扫码登录|登录后可见|sign in to|log in to|login required/i;
+const LOGIN_WALL_TEXT =
+  /登录后查看|登录后即可|请先登录|扫码登录|验证码登录|登录后可见|登录查看更多|sign in to|log in to|login required/i;
 
 /**
  * Why a platform search returned nothing. `login` means the session expired and
@@ -277,7 +278,20 @@ export function createSocialSearch(platform: CrawlPlatform): SearchPort {
           waitUntil: 'domcontentloaded',
           timeout: 30_000,
         });
+        // Wait for a *link*, not just the container: 抖音 renders skeleton rows
+        // that carry the same attribute and replaces them after hydration, so
+        // the container existing proves nothing about results being present.
         await page.waitForSelector(target.itemSelector, { timeout: 10_000 }).catch(() => undefined);
+        await page
+          .waitForFunction(
+            (selectors: { itemSelector: string; linkSelector: string }) =>
+              [...document.querySelectorAll(selectors.itemSelector)].some(
+                (item) => item.querySelector(selectors.linkSelector) !== null,
+              ),
+            { itemSelector: target.itemSelector, linkSelector: target.linkSelector },
+            { timeout: 8_000 },
+          )
+          .catch(() => undefined);
         const finalUrl = page.url();
         const title = await page.title().catch(() => '');
         socialLog(platform, `loaded url="${finalUrl}" title="${title.slice(0, 80)}"`);
@@ -357,10 +371,20 @@ export function createSocialSearch(platform: CrawlPlatform): SearchPort {
           // fix one of them: an expired session (the page is a login wall) or a
           // changed DOM. Saying which turns "it jumped to the next site with
           // nothing" into an actionable line in the log.
-          const body = await page
-            .evaluate(() => document.body.innerText.replace(/\s+/g, ' ').slice(0, 400))
-            .catch(() => '');
-          const reason = emptyResultReason(finalUrl, body);
+          // Sampled twice: the login gate of 抖音 mounts after the skeleton it
+          // served first, which is exactly how 「需要登录」 was reported as
+          // 「selector 失效」 and sent the operator to a code fix they cannot do.
+          const readBody = (): Promise<string> =>
+            page!
+              .evaluate(() => document.body.innerText.replace(/\s+/g, ' ').slice(0, 600))
+              .catch(() => '');
+          let body = await readBody();
+          let reason = emptyResultReason(finalUrl, body);
+          if (reason === 'selector') {
+            await page.waitForTimeout(1500).catch(() => undefined);
+            body = await readBody();
+            reason = emptyResultReason(finalUrl, body);
+          }
           opts.onIssue?.({
             provider: platform,
             platform,
