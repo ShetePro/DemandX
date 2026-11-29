@@ -55,9 +55,11 @@ test.describe('Shell', () => {
 
     await expect(page).toHaveURL(/\/discover$/);
     await expect(page.getByRole('heading', { level: 1, name: '灵感雷达' })).toBeVisible();
-    // The scan starts on mount; the radar (not a dialog) is the loading state.
-    await expect(page.getByText('正在扫描')).toBeVisible();
+    // The radar is a page, not a dialog, and scanning is the operator's call:
+    // arriving here must not spend a model round on its own.
     await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '开始扫描' })).toBeVisible();
+    await expect(page.getByText('正在扫描')).toHaveCount(0);
   });
 
   test('会话是导航单位：侧栏进入详情，详情内切换四个视图', async ({ page }) => {
