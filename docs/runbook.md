@@ -463,6 +463,7 @@ TEST_DATABASE_URL=postgres://demandx:demandx@127.0.0.1:5433/demandx_test pnpm te
 | `pnpm cases:baremetrics` | **9 家**，全部带 MRR 与客户数，1.1s 完成 |
 | `pnpm cases:indiehackers` | **24 个产品**，全部带自报营收；耗时 220s（每条 2.5s 间隔 + 真实浏览器） |
 | `pnpm cases:ingest --limit 600` | 首轮 **0 行**：515 条被判 `needs_human(login)`，85 条 `HTTP_ERROR` |
+| 修复后 `--limit 700` | **700/700 成功**，营收命中 **538/700 (77%)**、摘要 100%，耗时 1,015s（每页 0.25–0.35s 间隔） |
 
 首轮 SS 失败的根因不是站点封禁：`detectChallenge` 把页面里**未打开的登录弹窗**（`<dialog>` 内
 `please sign in`）当成了登录墙，而调研正文就在同一页。现在挑战检测先移除
