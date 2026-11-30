@@ -63,6 +63,7 @@ function countUniqueCitations(message: ChatMessage): number {
 }
 type StartResearchPart = Extract<ChatPart, { type: 'tool-start_research' }>;
 type QueryEvidencePart = Extract<ChatPart, { type: 'tool-query_evidence' }>;
+type SearchCasesPart = Extract<ChatPart, { type: 'tool-search_cases' }>;
 type EvidenceDataPart = Extract<ChatPart, { type: 'data-evidence' }>;
 type PresentOptionsPart = Extract<ChatPart, { type: 'tool-present_options' }>;
 /** Consecutive evidence searches collapse into one card; repeating the same
@@ -131,6 +132,8 @@ export function MessageParts({
             return <OptionsCard key={index} part={part} onChoose={onChooseOption} />;
           case 'tool-query_evidence':
             return <QueryEvidenceCard key={index} parts={[part]} />;
+          case 'tool-search_cases':
+            return <CaseSearchCard key={index} part={part} />;
           case 'evidence-group':
             return <QueryEvidenceCard key={index} parts={part.parts} />;
           case 'tool-get_run_status':
@@ -455,6 +458,56 @@ function QueryEvidenceCard({ parts }: { parts: QueryEvidencePart[] }) {
             ))}
           </ul>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/**
+ * Precedent lookup over the shared case library. Rendered as its own card,
+ * labelled 「案例库」, because these are other people's businesses: a reader must
+ * not mistake them for evidence collected for this conversation.
+ */
+function CaseSearchCard({ part }: { part: SearchCasesPart }) {
+  const output = part.state === 'output-available' ? part.output : undefined;
+  const query = part.input;
+  const conditions = [
+    query?.q === undefined ? null : `关键词“${query.q}”`,
+    query?.minRevenue === undefined ? null : `月收入 ≥ $${query.minRevenue.toLocaleString('en-US')}`,
+    query?.source === undefined ? null : `来源 ${query.source}`,
+  ].filter((item): item is string => item !== null);
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>案例库检索</CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-2">
+        <p className="text-[11px] text-faint">
+          检索条件：{conditions.length === 0 ? '最赚钱的先例' : conditions.join(' · ')}
+        </p>
+        {output === undefined ? (
+          <p className="text-sm text-muted">{part.state === 'output-error' ? '案例检索失败' : '检索中…'}</p>
+        ) : output.items.length === 0 ? (
+          <p className="text-sm text-muted">{output.note ?? '案例库里没有匹配的先例。'}</p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {output.items.map((item) => (
+              <li key={`${item.source}-${item.id}`} className="flex flex-col gap-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge tone="neutral">{item.source}</Badge>
+                  <SourceLink href={item.url} />
+                </div>
+                <p className="text-sm font-medium text-fg">{item.title}</p>
+                <p className="text-[12px] text-muted">{item.headline}</p>
+                {item.summary !== null ? (
+                  <p className="text-[12px] text-faint">{item.summary}</p>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="text-[11px] text-faint">别人的先例，不是本会话证据。</p>
       </CardContent>
     </Card>
   );

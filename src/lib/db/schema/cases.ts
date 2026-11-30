@@ -27,6 +27,14 @@ export const caseStudies = pgTable(
   {
     id: serial('id').primaryKey(),
     url: text('url').notNull(),
+    /**
+     * Which library this case came from. `starterstory` pages carry a founder
+     * interview, `indiehackers` a community product profile, `baremetrics` a
+     * founder-published revenue feed. They differ in authority, so a run that
+     * leans on one must be able to say which — and a re-crawl of one site must
+     * never overwrite another's row.
+     */
+    source: text('source').notNull().default('starterstory'),
     slug: text('slug').notNull(),
     title: text('title').notNull(),
     sourceKind: text('source_kind').notNull().default('story'),
@@ -38,6 +46,13 @@ export const caseStudies = pgTable(
     revenueNote: text('revenue_note'),
     foundedYear: integer('founded_year'),
     summary: text('summary'),
+    /** Founder count / paying customers, when the page states them. */
+    founders: integer('founders'),
+    customers: integer('customers'),
+    /** What people use instead: the incumbent a copy would displace. */
+    alternatives: text('alternatives').array(),
+    /** Where the growth came from, as the page words it (e.g. `SEO`, `PH launch`). */
+    channels: text('channels').array(),
     snapshotHash: text('snapshot_hash').notNull(),
     fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull(),
     /** Structured extraction (wedge, pricing, channel, limits); null until S2. */
@@ -48,6 +63,7 @@ export const caseStudies = pgTable(
     uniqueIndex('case_studies_url_key').on(t.url),
     index('case_studies_slug_idx').on(t.slug),
     index('case_studies_revenue_idx').on(t.revenueMonth),
+    index('case_studies_source_idx').on(t.source),
   ],
 );
 
@@ -66,7 +82,13 @@ export const caseIdeas = pgTable(
   'case_ideas',
   {
     id: serial('id').primaryKey(),
-    /** `/businesses/<slug>` on Starter Story; unique across the listing. */
+    /**
+     * Where the listing row came from. Slug uniqueness is per site, so this is
+     * part of the key: `starterstory` slugs and `indiehackers` slugs are two
+     * different namespaces.
+     */
+    source: text('source').notNull().default('starterstory'),
+    /** `/businesses/<slug>` on Starter Story; unique within `source`. */
     slug: text('slug').notNull(),
     title: text('title').notNull(),
     summary: text('summary'),
@@ -89,7 +111,7 @@ export const caseIdeas = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
-    uniqueIndex('case_ideas_slug_key').on(t.slug),
+    uniqueIndex('case_ideas_source_slug_key').on(t.source, t.slug),
     index('case_ideas_revenue_idx').on(t.revenueMonth),
   ],
 );

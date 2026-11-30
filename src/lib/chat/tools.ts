@@ -1,6 +1,7 @@
 import { tool, type Tool } from 'ai';
 import { z } from 'zod';
 
+import { searchCases, type CaseHit } from '@/lib/cases/search';
 import { signalEnum } from '@/lib/db/schema/evidence';
 import { searchThreadEvidence } from '@/lib/runs/evidence-repository';
 import {
@@ -71,6 +72,17 @@ export type RerunResearchOutput =
   | { status: 'unavailable'; message: string }
   | { status: 'failed'; message: string };
 
+export const searchCasesInputSchema = z.object({
+  /** The problem space, in the user's words: "库存同步", "invoice tool". */
+  q: z.string().trim().min(2).max(120).optional(),
+  /** Minimum monthly revenue in USD; use it when the user asks for proven money. */
+  minRevenue: z.number().int().nonnegative().optional(),
+  source: z.enum(['starterstory', 'indiehackers', 'baremetrics']).optional(),
+  limit: z.number().int().min(1).max(10).optional(),
+});
+
+export type SearchCasesInput = z.infer<typeof searchCasesInputSchema>;
+
 export const runStatusInputSchema = z.object({
   /** Defaults to the newest run of the current thread. */
   runId: z.number().int().positive().optional(),
@@ -101,6 +113,10 @@ export type StartResearchOutput = {
 /** The tool set `/api/chat` streams with; UI message parts are typed from it. */
 export type ChatTools = {
   query_evidence: Tool<QueryEvidenceInput, { items: EvidenceItem[]; note?: string }>;
+  search_cases: Tool<
+    SearchCasesInput,
+    { items: CaseHit[]; note?: string }
+  >;
   start_research: Tool<StartResearchInput, StartResearchOutput>;
   rerun_research: Tool<RerunResearchInput, RerunResearchOutput>;
   get_run_status: Tool<RunStatusInput, RunStatusOutput>;
@@ -159,6 +175,34 @@ async function queryEvidence(
     };
   }
   return { items, note: '该会话目前没有可引用的证据。' };
+}
+
+/**
+ * Precedent lookup over the shared case library.
+ *
+ * Kept separate from `query_evidence` on purpose: a case proves someone else's
+ * business existed and roughly what it earned, never that *this* user's market
+ * wants anything. The note spells that out so a reply cannot imply otherwise.
+ */
+async function searchCasesTool(input: SearchCasesInput): Promise<{ items: CaseHit[]; note?: string }> {
+  const found = await searchCases({
+    ...(input.q === undefined ? {} : { q: input.q }),
+    ...(input.minRevenue === undefined ? {} : { minRevenue: input.minRevenue }),
+    ...(input.source === undefined ? {} : { source: input.source }),
+    limit: input.limit ?? 6,
+  });
+  if (!found.ok) return { items: [], note: `案例库读取失败：${found.message}` };
+
+  if (found.value.length === 0) {
+    return {
+      items: [],
+      note: '案例库里没有匹配的先例。可以换一个更宽的关键词（只描述用户与问题，不带工具名），或调低 revenue 门槛；不要把它当成“没有市场”。',
+    };
+  }
+  return {
+    items: found.value,
+    note: '案例是别人的先例，不是本会话证据：引用时要说明来自案例库，并保留原始链接；不要据此断言用户的市场成立。',
+  };
 }
 
 /** Prepares parameters only: no run is created, nothing is collected. */
@@ -243,6 +287,12 @@ export function createChatTools(options: { threadId?: number | undefined } = {})
         '检索本会话已采集的真实证据（可跨历史 run）。如果返回空列表，不要换关键词反复调用：最多再试一次，然后直接用带“推断：”的分析回答，并说明缺少哪类证据。',
       inputSchema: queryEvidenceInputSchema,
       execute: (input) => queryEvidence(threadId, input),
+    }),
+    search_cases: tool({
+      description:
+        '检索案例库（Starter Story / Indie Hackers / Baremetrics 的公开成功项目）：按问题关键词与最低月收入找先例，用来回答“有没有人做过类似的东西、赚了多少、怎么起步”。返回的是别人的先例，不是本会话证据；引用时说明来源并保留链接，不要用它断言用户的市场成立。',
+      inputSchema: searchCasesInputSchema,
+      execute: searchCasesTool,
     }),
     start_research: tool({
       description:

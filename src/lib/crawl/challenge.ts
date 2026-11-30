@@ -130,6 +130,13 @@ export function detectChallenge(html: string, url: string): HumanReason | null {
   if (CAPTCHA_SELECTORS.some(markup)) return 'captcha';
 
   // Collapse whitespace so a phrase split across tags still matches.
+  // Rendered copy only. A page can ship a login dialog in a `<dialog>` that is
+  // never opened — Starter Story's business profiles do exactly that, and their
+  // full researched article is right there around it. `hidden`, `aria-hidden`
+  // and `display:none` markup is the page saying "a visitor cannot see this".
+  $('[hidden], [aria-hidden="true"], dialog:not([open])').remove();
+  $('[style*="display: none"], [style*="display:none"], [class*="hidden"]').remove();
+
   const text = $.root().text().replace(/\s+/g, ' ').toLowerCase();
   if (includesAny(text, CAPTCHA_TEXT)) return 'captcha';
   if (includesAny(text, LOGIN_TEXT)) return 'login';

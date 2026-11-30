@@ -13,6 +13,12 @@
 export interface ParsedCase {
   slug: string;
   title: string;
+  /** Human category from the page ("SaaS", "Ecommerce"), when it states one. */
+  category: string | null;
+  /** `Makes money via` — the site's own model wording. */
+  businessModel: string | null;
+  /** Paying customers, only when the page numbers them. */
+  customers: number | null;
   /** Normalized USD per month, or `null` when the page states no revenue. */
   revenueMonth: number | null;
   /** The page's own wording, e.g. `$316K revenue/mo`. */
@@ -89,6 +95,16 @@ const LABELED_REVENUE = new RegExp(
   'i',
 );
 
+/**
+ * The researched profile's own label: `Est. Monthly Revenue ~$1K/mo as of May
+ * 2026`, `Est. Monthly Revenue ~$400K/mo`. The `~` is the site admitting the
+ * figure is triangulated, so the note keeps that tilde.
+ */
+const ESTIMATED_REVENUE = new RegExp(
+  `Est\\.?\\s*Monthly\\s+Revenue\\s*~?\\s*\\$\\s?([0-9][0-9,]*(?:\\.[0-9]+)?)\\s*([KMB])?\\s*\\/\\s*(${MONTHS}|${YEARS})\\b`,
+  'i',
+);
+
 /** Title form: `$400K/Month`, `$3.8M/Year`. */
 const PERIOD_REVENUE = new RegExp(
   `\\$\\s?([0-9][0-9,]*(?:\\.[0-9]+)?)\\s*([KMB])?\\s*\\/\\s*(${MONTHS}|${YEARS})\\b`,
@@ -118,12 +134,15 @@ export function parseRevenue(text: string): { month: number; note: string } | nu
   // read as this business's revenue.
   for (const [source, pattern] of [
     [text, LABELED_REVENUE],
+    [text, ESTIMATED_REVENUE],
     [text.slice(0, 200), PERIOD_REVENUE],
   ] as const) {
     const match = pattern.exec(source);
     if (match === null) continue;
     const month = toMonthly(match[1] ?? '', match[2], match[3] ?? 'mo');
     if (month === null) continue;
+    // The tilde says the number is a triangulation, not a founder report; keep
+    // it so the library never presents an estimate as an audited figure.
     return { month, note: collapse(match[0]) };
   }
   return null;
@@ -149,6 +168,13 @@ export function parseCasePage(input: {
   const revenue = parseRevenue(structural) ?? parseRevenue(input.title);
   const founderCount = /\b(\d{1,6})\s+Founders?\b/i.exec(structural);
   const employeeCount = /\b(\d{1,6})\s+Employees?\b/i.exec(structural);
+  // The business profile's "Key facts" block: `Category SaaS` /
+  // `Makes money via Recurring subscriptions, One-time / lifetime deals`.
+  const category = /\bCategory\s+([A-Z][A-Za-z0-9 &\-/]{1,40}?)\s+(?:Makes money via|Sources)\b/.exec(
+    structural,
+  );
+  const model = /\bMakes money via\s+([A-Za-z][A-Za-z0-9 &,\-/]{1,90}?)\s+Sources\b/.exec(structural);
+  const payingCustomers = /\b([0-9][0-9,]{0,11})\s+(?:Paying\s+)?Customers\b/i.exec(structural);
 
   const pathname = (() => {
     try {
@@ -172,5 +198,11 @@ export function parseCasePage(input: {
     summary: metaDescription(input.html),
     founders: founderCount?.[1] === undefined ? null : Number.parseInt(founderCount[1], 10),
     employees: employeeCount?.[1] === undefined ? null : Number.parseInt(employeeCount[1], 10),
+    category: category?.[1] === undefined ? null : collapse(category[1]),
+    businessModel: model?.[1] === undefined ? null : collapse(model[1]).replace(/[,;]$/, ''),
+    customers:
+      payingCustomers?.[1] === undefined
+        ? null
+        : Number.parseInt(payingCustomers[1].replace(/,/g, ''), 10),
   };
 }

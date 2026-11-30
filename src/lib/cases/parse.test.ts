@@ -28,6 +28,12 @@ describe('parseRevenue', () => {
     });
   });
 
+  it('reads the researched profile label and keeps the estimate marker', () => {
+    // Business profiles say `Est. Monthly Revenue ~$1K/mo as of May 2026`.
+    const found = parseRevenue('Est. Monthly Revenue ~$400K/mo as of Nov 2026 · Triangulated');
+    expect(found).toEqual({ month: 400_000, note: 'Est. Monthly Revenue ~$400K/mo' });
+  });
+
   it('does not read a tool price in the body as revenue', () => {
     const text = `A long story about tools.\n${'x'.repeat(300)}\nWe pay $19/mo for Notion.`;
     expect(parseRevenue(text)).toBeNull();
@@ -45,6 +51,9 @@ describe('parseCasePage', () => {
       }),
     ).toEqual({
       slug: 'alitura-naturals',
+      category: null,
+      businessModel: null,
+      customers: null,
       title: 'Near Fatal Car Crash to $3.8M/Year Selling Skincare Products',
       revenueMonth: 316_000,
       revenueNote: '$316K revenue/mo',

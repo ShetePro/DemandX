@@ -99,6 +99,7 @@ function mergeIdea(current: ListingIdea, next: ListingIdea): ListingIdea {
 function toRow(idea: ListingIdea, fetchedAt: Date): CaseIdeaInput {
   return {
     ...idea,
+    source: 'starterstory',
     sourceUrl: `${BASE.replace('/data', '')}/businesses/${idea.slug}`,
     fetchedAt,
   };

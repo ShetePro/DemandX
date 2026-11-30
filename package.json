@@ -26,7 +26,9 @@
     "cases:ingest": "tsx scripts/ingest-cases.ts",
     "cases:ideas": "tsx scripts/ingest-case-ideas.ts",
     "verify": "pnpm typecheck && pnpm lint && pnpm test",
-    "tokens:check": "node scripts/check-tokens.mjs"
+    "tokens:check": "node scripts/check-tokens.mjs",
+    "cases:baremetrics": "tsx scripts/ingest-baremetrics.ts",
+    "cases:indiehackers": "tsx scripts/ingest-indiehackers.ts"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^2.0.0",

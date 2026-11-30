@@ -100,14 +100,19 @@ async function readSitemap(file: string | null): Promise<string> {
   return (gzipped ? gunzipSync(bytes) : bytes).toString('utf8');
 }
 
-/** Public founder interviews only; `/businesses/` profiles come later. */
+/**
+ * Public case pages: founder interviews (`/stories/`) and the site's own
+ * researched profiles (`/businesses/`). Both are listed in the same sitemap and
+ * both state a revenue figure; the profile pages are graded lower because the
+ * founder did not write them.
+ */
 function storyUrls(xml: string): string[] {
   const urls: string[] = [];
   const seen = new Set<string>();
 
   for (const match of xml.matchAll(/<loc>([^<]+)<\/loc>/g)) {
     const url = (match[1] ?? '').trim().replace(/&amp;/g, '&');
-    if (!url.includes('/stories/')) continue;
+    if (!url.includes('/stories/') && !url.includes('/businesses/')) continue;
     if (seen.has(url)) continue;
     seen.add(url);
     urls.push(url);
@@ -166,7 +171,7 @@ async function main(): Promise<number> {
   }
 
   console.log(
-    `📚 案例库 P0：${slice.length} 条（sitemap 共 ${allStories.length} 条 /stories/）` +
+    `📚 案例库 P0：${slice.length} 条（sitemap 共 ${allStories.length} 条 stories/businesses）` +
       `${options.dry ? '，dry run 不写库' : ''}`,
   );
 
@@ -176,7 +181,28 @@ async function main(): Promise<number> {
   });
 
   const metrics = emptyMetrics();
-  const rows: CaseStudyInput[] = [];
+  /**
+   * Written in batches as the crawl goes, not at the end.
+   *
+   * A full sitemap is 5.3k pages ≈ 90 minutes; buffering the whole run meant a
+   * Ctrl-C (or a rate-limit abort) threw away everything it had collected —
+   * measured twice. Each flush is an upsert, so resuming the same slice is safe.
+   */
+  let pending: CaseStudyInput[] = [];
+  let written = 0;
+  const flush = async (): Promise<boolean> => {
+    while (pending.length > 0) {
+      const batch = pending.slice(0, INSERT_BATCH);
+      const result = await upsertCaseStudies(batch);
+      if (!result.ok) {
+        console.error(`❌ ${result.message}`);
+        return false;
+      }
+      written += result.value.written;
+      pending = pending.slice(batch.length);
+    }
+    return true;
+  };
 
   try {
     for (const [index, url] of slice.entries()) {
@@ -223,18 +249,27 @@ async function main(): Promise<number> {
           html: result.snapshot.html,
           url,
         });
-        rows.push({
+        pending.push({
           url,
+          source: 'starterstory',
           slug: parsed.slug,
           title: parsed.title,
-          sourceKind: 'story',
+          sourceKind: url.includes('/businesses/') ? 'business' : 'story',
           revenueMonth: parsed.revenueMonth,
           revenueNote: parsed.revenueNote,
           foundedYear: parsed.foundedYear,
           summary: parsed.summary,
+          founders: parsed.founders,
+          customers: parsed.customers,
+          category: parsed.category,
+          businessModel: parsed.businessModel,
           snapshotHash: snapshot.hash,
           fetchedAt: new Date(),
         });
+        if (pending.length >= INSERT_BATCH) {
+          if (!(await flush())) return 1;
+          console.log(`  ↳ 已写入 ${written} 行`);
+        }
       }
 
       if (options.delayMs > 0 && index < slice.length - 1) await sleep(options.delayMs);
@@ -243,15 +278,7 @@ async function main(): Promise<number> {
     await crawler.dispose();
   }
 
-  let written = 0;
-  for (let start = 0; start < rows.length; start += INSERT_BATCH) {
-    const writtenBatch = await upsertCaseStudies(rows.slice(start, start + INSERT_BATCH));
-    if (!writtenBatch.ok) {
-      console.error(`❌ ${writtenBatch.message}`);
-      return 1;
-    }
-    written += writtenBatch.value.written;
-  }
+  if (!(await flush())) return 1;
 
   const errorSummary = [...metrics.errors.entries()]
     .map(([code, count]) => `${code}=${count}`)

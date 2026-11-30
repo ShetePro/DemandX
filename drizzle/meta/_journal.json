@@ -78,6 +78,13 @@
       "when": 1795965060193,
       "tag": "0010_windy_alice",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796016948087,
+      "tag": "0011_chief_wiccan",
+      "breakpoints": true
     }
   ]
 }

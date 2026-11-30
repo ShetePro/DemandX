@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   listRunsForThread: vi.fn(),
   readEvents: vi.fn(),
   searchThreadEvidence: vi.fn(),
+  searchCases: vi.fn(),
 }));
 
 vi.mock('@/lib/runs/repository', () => ({
@@ -16,6 +17,9 @@ vi.mock('@/lib/runs/repository', () => ({
   readEvents: mocks.readEvents,
 }));
 vi.mock('@/lib/runs/queue', () => ({ enqueueS1: mocks.enqueueS1 }));
+// The case library reads Postgres at call time; the tool test only needs the
+// wiring, so the query is mocked rather than pulling in a database client.
+vi.mock('@/lib/cases/search', () => ({ searchCases: mocks.searchCases }));
 vi.mock('@/lib/runs/evidence-repository', () => ({
   searchThreadEvidence: mocks.searchThreadEvidence,
 }));
@@ -234,5 +238,57 @@ describe('rerun_research tool', () => {
         }),
       ).resolves.toEqual({ status: 'shown' });
     });
+  });
+});
+
+describe('search_cases', () => {
+  it('queries the case library with the operator words and reports the precedent rule', async () => {
+    mocks.searchCases.mockResolvedValue({
+      ok: true,
+      value: [
+        {
+          id: 1,
+          url: 'https://www.starterstory.com/stories/invoice-tool',
+          source: 'starterstory',
+          title: 'Invoicing for freelancers',
+          summary: null,
+          category: 'SaaS',
+          businessModel: 'Subscription',
+          revenueMonth: 12_000,
+          revenueNote: '$12K revenue/mo',
+          founders: 1,
+          customers: 300,
+          foundedYear: null,
+          headline: 'Invoicing for freelancers · SaaS · Subscription · $12,000/mo',
+        },
+      ],
+    });
+
+    const { createChatTools } = await import('./tools');
+    const tools = createChatTools({ threadId: 1 });
+    const output = (await tools.search_cases.execute?.(
+      { q: 'invoice', minRevenue: 1000 },
+      { toolCallId: 'call-1', messages: [], context: undefined },
+    )) as { items: unknown[]; note?: string };
+
+    expect(mocks.searchCases).toHaveBeenCalledWith(
+      expect.objectContaining({ q: 'invoice', minRevenue: 1000 }),
+    );
+    expect(output.items).toEqual([expect.objectContaining({ source: 'starterstory' })]);
+    expect(output.note).toContain('不是本会话证据');
+  });
+
+  it('says "no precedent" instead of implying the market is empty', async () => {
+    mocks.searchCases.mockResolvedValue({ ok: true, value: [] });
+    const { createChatTools } = await import('./tools');
+    const tools = createChatTools({ threadId: 1 });
+
+    const output = (await tools.search_cases.execute?.(
+      { q: 'nonexistent niche' },
+      { toolCallId: 'call-2', messages: [], context: undefined },
+    )) as { items: unknown[]; note?: string };
+
+    expect(output.items).toEqual([]);
+    expect(output.note).toContain('不要把它当成');
   });
 });

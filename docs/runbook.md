@@ -360,8 +360,10 @@ pnpm tokens:check         # 禁止 globals.css 之外出现硬编码颜色
 pnpm e2e                  # Playwright；自动启动 pnpm dev 与 stub provider
 pnpm acceptance           # S2–S6 契约验收，使用确定性假模型，不需要 provider
 pnpm eval:extract --dry  # 抽取标注集自检 + 指标逻辑，不需要数据库/模型
-pnpm cases:ingest --limit 50 --dry  # 案例库 P0：抓 50 条 Starter Story 公开访谈，只统计不写库
+pnpm cases:ingest --limit 50 --dry  # 案例库：抓 50 条 Starter Story 公开案例，只统计不写库
 pnpm cases:ideas --pages 8          # 案例库 idea 索引：走 /data 的筛选分区，写入 case_ideas
+pnpm cases:baremetrics              # Baremetrics Open Startups：9 家创始人自报 MRR，写入 case_studies
+pnpm cases:indiehackers --boards 12 # Indie Hackers Products DB（真实浏览器，受 CF/需登录限制）
 ```
 
 `pnpm acceptance` 退出码：`0` 全部断言通过，`1` 某阶段/断言失败，`2` 环境或参数不可用
@@ -371,7 +373,21 @@ pnpm cases:ideas --pages 8          # 案例库 idea 索引：走 /data 的筛�
 召回门槛、`2` 没有可用模型、`3` 标注集损坏。未配置 provider 时退出码是 `2`——这表示
 「没测到」，不能当成 0 分。当前评估范围与已有结果见 `docs/eval.md`。
 
-### 案例库（P0，只入库不检索）
+### 案例库：三个来源，一个检索入口
+
+三个公开站点，各有强弱，全部落到 `case_studies`（`source` 区分来源）：
+
+| `source` | 站点 | 规模与可抓性 | 字段 |
+|---|---|---|---|
+| `starterstory` | starterstory.com `/stories/` + `/businesses/` | 3,336 访谈 + 1,974 站点自research档案，静态 HTML 可抓，robots 允许 | 营收、成立年、创始人/员工数、`Category`、`Makes money via` |
+| `indiehackers` | indiehackers.com Products DB | **CF 拦截**：纯 fetch 一律 403（含 sitemap），必须真实浏览器；匿名列表只有 23–24 张卡片，`?sorting=` 与产品 sitemap 需账号 | 自报月营收（`$1.4m/mo`）、`SELF-REPORTED`/`VERIFIED` 徽标、business model、founders、Started |
+| `baremetrics` | `app.baremetrics.com/api/public_data.json` | 9 家，机器可读，创始人主动公开 | MRR、付费客户数、币种（按固定汇率折 USD，未知币种丢弃） |
+
+检索（`src/lib/cases/search.ts`）按关键词（标题/摘要/类别/商业模式）、最低月收入、来源过滤，
+按营收倒序。**案例是别人的先例，不是本会话证据**：对话里通过 `search_cases` 工具取用，
+回答必须注明「案例库」并保留链接，不得据此断言用户的市场成立。
+
+### 案例库 P0 的采集细节
 
 `pnpm cases:ingest` 是案例库的第一阶段：从 Starter Story 的公开 sitemap（`/stories/`，
 约 3.3k 条创始人访谈）按片抓取，遵守 robots 与 1s 间隔，正文快照走
@@ -426,3 +442,34 @@ TEST_DATABASE_URL=postgres://demandx:demandx@127.0.0.1:5433/demandx_test pnpm te
 | `pnpm acceptance` | 退出码 0 |
 | `pnpm eval:extract --dry` | 退出码 0（12 页 / 23 条，recall 1.00） |
 | `curl -s -o /dev/null -w '%{http_code}' …` | `/`、`/runs`、`/runs/10/report` 均 200 |
+
+### 案例库检索规则（`search_cases`）
+
+- **至少命中一个词，按命中数排序**：AI 会问整句（`invoicing for freelance designers`），
+  要求全词命中会把一个真实先例变成 0 条；现在先按命中词数降序，再按营收降序。
+- **英文词干化 + 中文子串**：`to_tsvector('english')` 让 `invoice` 命中 `Invoicing`；
+  中文没有词干，靠 `ILIKE '%词%'` 让「发票」命中「发票工具」。
+- **缺失营收不等于 0**：`minRevenue` 过滤排除 `revenue_month IS NULL`，不会把「没写数字」
+  当成「赚 0 元」。
+- **空结果必须说明**：返回「案例库没有匹配先例，换更宽的关键词，或调低门槛；不要把它当成
+  没有市场」，而不是让模型自己编。
+
+### 案例库：三个来源的实测结果与限制
+
+跑过一次真实批次的数字（记录在此，后续不要凭印象估计）：
+
+| 命令 | 结果 |
+|---|---|
+| `pnpm cases:baremetrics` | **9 家**，全部带 MRR 与客户数，1.1s 完成 |
+| `pnpm cases:indiehackers` | **24 个产品**，全部带自报营收；耗时 220s（每条 2.5s 间隔 + 真实浏览器） |
+| `pnpm cases:ingest --limit 600` | 首轮 **0 行**：515 条被判 `needs_human(login)`，85 条 `HTTP_ERROR` |
+
+首轮 SS 失败的根因不是站点封禁：`detectChallenge` 把页面里**未打开的登录弹窗**（`<dialog>` 内
+`please sign in`）当成了登录墙，而调研正文就在同一页。现在挑战检测先移除
+`[hidden]` / `aria-hidden="true"` / `dialog:not([open])` / `display:none` 的节点——那是页面在说
+「访问者看不到这段」。修复后同样的页面返回 `null`（正常页面）。
+
+Indie Hackers 的真实限制：纯 HTTP 一律 403（含 sitemap），必须真实浏览器；匿名 `/products`
+只有 23–24 张卡片，`?board=N` 大多重复同一批，`?sorting=` 与产品 sitemap 需登录账号。脚本会
+如实报告「board N: +0」，不会假装抓到了更多。要更多覆盖需要登录会话（`pnpm crawl:login`
+那套 profile 机制尚未覆盖 IH）。

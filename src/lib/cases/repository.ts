@@ -5,15 +5,24 @@ import { caseIdeas, caseStudies } from '@/lib/db/schema/cases';
 import { fail, ok, type Result } from '@/lib/quota/types';
 
 /** One case page as the deterministic import read it; `extraction` comes later. */
+export type CaseSource = 'starterstory' | 'indiehackers' | 'baremetrics';
+
 export interface CaseStudyInput {
   url: string;
+  /** Which library the row came from; a re-crawl never touches another's row. */
+  source: CaseSource;
   slug: string;
   title: string;
   sourceKind: 'story' | 'business';
   revenueMonth: number | null;
   revenueNote: string | null;
-  foundedYear: number | null;
   summary: string | null;
+  foundedYear: number | null;
+  founders: number | null;
+  customers: number | null;
+  /** Page-stated category / model wording, when the page prints one. */
+  category: string | null;
+  businessModel: string | null;
   snapshotHash: string;
   fetchedAt: Date;
 }
@@ -35,6 +44,7 @@ export async function upsertCaseStudies(
       .values(
         rows.map((row) => ({
           url: row.url,
+          source: row.source,
           slug: row.slug,
           title: row.title,
           sourceKind: row.sourceKind,
@@ -42,6 +52,10 @@ export async function upsertCaseStudies(
           revenueNote: row.revenueNote,
           foundedYear: row.foundedYear,
           summary: row.summary,
+          category: row.category,
+          businessModel: row.businessModel,
+          founders: row.founders,
+          customers: row.customers,
           snapshotHash: row.snapshotHash,
           fetchedAt: row.fetchedAt,
         })),
@@ -49,9 +63,14 @@ export async function upsertCaseStudies(
       .onConflictDoUpdate({
         target: caseStudies.url,
         set: {
+          source: sql`excluded.source`,
           slug: sql`excluded.slug`,
           title: sql`excluded.title`,
           sourceKind: sql`excluded.source_kind`,
+          category: sql`coalesce(excluded.category, ${caseStudies.category})`,
+          businessModel: sql`coalesce(excluded.business_model, ${caseStudies.businessModel})`,
+          founders: sql`coalesce(excluded.founders, ${caseStudies.founders})`,
+          customers: sql`coalesce(excluded.customers, ${caseStudies.customers})`,
           snapshotHash: sql`excluded.snapshot_hash`,
           revenueMonth: sql`excluded.revenue_month`,
           revenueNote: sql`excluded.revenue_note`,
@@ -70,6 +89,8 @@ export async function upsertCaseStudies(
 
 /** One listing row as `/data` showed it. */
 export interface CaseIdeaInput {
+  /** Listing the row came from; part of the unique key. */
+  source: CaseSource;
   slug: string;
   title: string;
   summary: string | null;
@@ -101,6 +122,7 @@ export async function upsertCaseIdeas(
       .insert(caseIdeas)
       .values(
         rows.map((row) => ({
+          source: row.source,
           slug: row.slug,
           title: row.title,
           summary: row.summary,
@@ -118,7 +140,7 @@ export async function upsertCaseIdeas(
         })),
       )
       .onConflictDoUpdate({
-        target: caseIdeas.slug,
+        target: [caseIdeas.source, caseIdeas.slug],
         set: {
           title: sql`excluded.title`,
           summary: sql`excluded.summary`,
