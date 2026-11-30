@@ -453,8 +453,10 @@ TEST_DATABASE_URL=postgres://demandx:demandx@127.0.0.1:5433/demandx_test pnpm te
   当成「赚 0 元」。
 - **渠道字段**：`case_studies.channels` 来自 profile 增长卡里的 chip（`SEO` / `Reddit` /
   `LinkedIn`…），读的是结构不是正文——正文里「Otorank says it studies a business…」不能进列表。
-  它回答的是「它靠什么获客」，是「成功之处」里最可复制的一条；Indie Hackers / Baremetrics
-  没有该字段，返回空数组而不是猜。
+  它回答的是「它靠什么获客」，是「成功之处」里最可复制的一条。
+- **哪些页面有渠道**：只有 `/businesses/` 调研档案有增长卡（1,973 条里 1,060 条带 chip，54%）；
+  `/stories/` 创始人访谈没有这个结构，`indiehackers` / `baremetrics` 也不发布渠道，都存空数组。
+  所以「有明确渠道」的检索结果一定偏向 profile，这不是数据错误，回答里要说明。
 - **空结果必须说明**：返回「案例库没有匹配先例，换更宽的关键词，或调低门槛；不要把它当成
   没有市场」，而不是让模型自己编。
 
