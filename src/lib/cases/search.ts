@@ -38,6 +38,8 @@ export interface CaseHit {
   founders: number | null;
   customers: number | null;
   foundedYear: number | null;
+  /** Named growth channels; empty when the source does not state them. */
+  channels: string[];
   /** Human line the chat can quote without re-reading the row. */
   headline: string;
 }
@@ -58,6 +60,7 @@ function toHit(row: {
   founders: number | null;
   customers: number | null;
   foundedYear: number | null;
+  channels: string[] | null;
 }): CaseHit {
   const revenue = row.revenueMonth === null ? null : Number(row.revenueMonth);
   const headline = [
@@ -66,6 +69,7 @@ function toHit(row: {
     row.businessModel,
     revenue === null ? null : `$${Math.round(revenue).toLocaleString('en-US')}/mo`,
     row.customers === null ? null : `${row.customers.toLocaleString('en-US')} customers`,
+    row.channels !== null && row.channels.length > 0 ? `渠道 ${row.channels.slice(0, 4).join('/')}` : null,
   ]
     .filter((part): part is string => part !== null && part !== '')
     .join(' · ');
@@ -83,6 +87,7 @@ function toHit(row: {
     founders: row.founders,
     customers: row.customers,
     foundedYear: row.foundedYear,
+    channels: row.channels ?? [],
     headline,
   };
 }
@@ -163,6 +168,7 @@ export async function searchCases(input: CaseSearchInput = {}): Promise<Result<C
         founders: caseStudies.founders,
         customers: caseStudies.customers,
         foundedYear: caseStudies.foundedYear,
+        channels: caseStudies.channels,
       })
       .from(caseStudies)
       .where(conditions.length === 0 ? undefined : and(...conditions))

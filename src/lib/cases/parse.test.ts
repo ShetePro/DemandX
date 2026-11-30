@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseCasePage, parseRevenue } from './parse';
+import { parseCasePage, parseChannels, parseRevenue } from './parse';
 
 const PAGE_TEXT = [
   'Near Fatal Car Crash to $3.8M/Year Selling Skincare Products',
@@ -54,6 +54,7 @@ describe('parseCasePage', () => {
       category: null,
       businessModel: null,
       customers: null,
+      channels: [],
       title: 'Near Fatal Car Crash to $3.8M/Year Selling Skincare Products',
       revenueMonth: 316_000,
       revenueNote: '$316K revenue/mo',
@@ -62,6 +63,21 @@ describe('parseCasePage', () => {
       founders: 1,
       employees: 6,
     });
+  });
+
+  it('reads the named growth channels from the profile card', () => {
+    const html = [
+      '<a class="bn-card-link" href="/businesses/x/growth-channels">Growth →</a>',
+      '<div class="bn-icon-row"><svg/><span class="text-sm">SEO</span></div>',
+      '<div class="bn-icon-row"><svg/><span class="text-sm">Reddit</span></div>',
+      '<div class="bn-icon-row"><svg/><span class="text-sm">SEO</span></div>',
+    ].join('');
+    expect(parseChannels(html)).toEqual(['SEO', 'Reddit']);
+  });
+
+  it('returns no channels when the page has no growth card', () => {
+    expect(parseChannels('<p>no profile here</p>')).toEqual([]);
+    expect(parseChannels(undefined)).toEqual([]);
   });
 
   it('leaves missing fields null instead of guessing', () => {

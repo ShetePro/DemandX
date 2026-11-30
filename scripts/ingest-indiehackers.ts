@@ -137,6 +137,7 @@ async function main(): Promise<number> {
         customers: null,
         category: null,
         businessModel: parsed.businessModel,
+        channels: [],
         snapshotHash: snapshot.hash,
         fetchedAt: new Date(),
       });

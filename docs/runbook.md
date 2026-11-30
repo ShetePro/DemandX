@@ -451,6 +451,10 @@ TEST_DATABASE_URL=postgres://demandx:demandx@127.0.0.1:5433/demandx_test pnpm te
   中文没有词干，靠 `ILIKE '%词%'` 让「发票」命中「发票工具」。
 - **缺失营收不等于 0**：`minRevenue` 过滤排除 `revenue_month IS NULL`，不会把「没写数字」
   当成「赚 0 元」。
+- **渠道字段**：`case_studies.channels` 来自 profile 增长卡里的 chip（`SEO` / `Reddit` /
+  `LinkedIn`…），读的是结构不是正文——正文里「Otorank says it studies a business…」不能进列表。
+  它回答的是「它靠什么获客」，是「成功之处」里最可复制的一条；Indie Hackers / Baremetrics
+  没有该字段，返回空数组而不是猜。
 - **空结果必须说明**：返回「案例库没有匹配先例，换更宽的关键词，或调低门槛；不要把它当成
   没有市场」，而不是让模型自己编。
 

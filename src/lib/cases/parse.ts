@@ -19,6 +19,12 @@ export interface ParsedCase {
   businessModel: string | null;
   /** Paying customers, only when the page numbers them. */
   customers: number | null;
+  /**
+   * Named growth channels from the profile's channel chips ("SEO", "Reddit",
+   * "LinkedIn"). This is the fact an answer about *how it worked* needs; the
+   * page states them as chips, not prose, so they are read from the structure.
+   */
+  channels: string[];
   /** Normalized USD per month, or `null` when the page states no revenue. */
   revenueMonth: number | null;
   /** The page's own wording, e.g. `$316K revenue/mo`. */
@@ -155,6 +161,25 @@ export function parseFoundedYear(text: string): number | null {
   return year >= 1950 && year <= 2100 ? year : null;
 }
 
+/**
+ * Channel names from the profile's growth card.
+ *
+ * The card renders six chips plus a "+N more" tail, each as a `<div
+ * class="bn-icon-row">` with one icon and one `<span>` label. Reading the
+ * structure (not the flattened text) is what keeps the surrounding prose —
+ * "Otorank says it studies a business…" — out of the list.
+ */
+export function parseChannels(html: string | undefined): string[] {
+  if (html === undefined) return [];
+  const start = html.indexOf('growth-channels"');
+  if (start < 0) return [];
+  const window = html.slice(start, start + 12_000);
+  const labels = [...window.matchAll(/bn-icon-row[\s\S]{0,600}?<span[^>]*>([^<]{2,40})<\/span>/g)]
+    .map((match) => collapse(decodeEntities(match[1] ?? '')))
+    .filter((label) => label !== '' && label.length <= 40);
+  return [...new Set(labels)].slice(0, 12);
+}
+
 export function parseCasePage(input: {
   url: string;
   title: string;
@@ -175,6 +200,7 @@ export function parseCasePage(input: {
   );
   const model = /\bMakes money via\s+([A-Za-z][A-Za-z0-9 &,\-/]{1,90}?)\s+Sources\b/.exec(structural);
   const payingCustomers = /\b([0-9][0-9,]{0,11})\s+(?:Paying\s+)?Customers\b/i.exec(structural);
+  const channels = parseChannels(input.html);
 
   const pathname = (() => {
     try {
@@ -204,5 +230,6 @@ export function parseCasePage(input: {
       payingCustomers?.[1] === undefined
         ? null
         : Number.parseInt(payingCustomers[1].replace(/,/g, ''), 10),
+    channels,
   };
 }

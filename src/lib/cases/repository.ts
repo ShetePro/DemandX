@@ -23,6 +23,8 @@ export interface CaseStudyInput {
   /** Page-stated category / model wording, when the page prints one. */
   category: string | null;
   businessModel: string | null;
+  /** Named growth channels from the profile's chips; empty when not stated. */
+  channels: string[];
   snapshotHash: string;
   fetchedAt: Date;
 }
@@ -56,6 +58,7 @@ export async function upsertCaseStudies(
           businessModel: row.businessModel,
           founders: row.founders,
           customers: row.customers,
+          channels: row.channels,
           snapshotHash: row.snapshotHash,
           fetchedAt: row.fetchedAt,
         })),
@@ -71,6 +74,7 @@ export async function upsertCaseStudies(
           businessModel: sql`coalesce(excluded.business_model, ${caseStudies.businessModel})`,
           founders: sql`coalesce(excluded.founders, ${caseStudies.founders})`,
           customers: sql`coalesce(excluded.customers, ${caseStudies.customers})`,
+          channels: sql`case when cardinality(excluded.channels) > 0 then excluded.channels else ${caseStudies.channels} end`,
           snapshotHash: sql`excluded.snapshot_hash`,
           revenueMonth: sql`excluded.revenue_month`,
           revenueNote: sql`excluded.revenue_note`,

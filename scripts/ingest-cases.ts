@@ -263,6 +263,7 @@ async function main(): Promise<number> {
           customers: parsed.customers,
           category: parsed.category,
           businessModel: parsed.businessModel,
+          channels: parsed.channels,
           snapshotHash: snapshot.hash,
           fetchedAt: new Date(),
         });
