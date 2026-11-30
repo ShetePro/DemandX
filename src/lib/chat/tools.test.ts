@@ -19,7 +19,10 @@ vi.mock('@/lib/runs/repository', () => ({
 vi.mock('@/lib/runs/queue', () => ({ enqueueS1: mocks.enqueueS1 }));
 // The case library reads Postgres at call time; the tool test only needs the
 // wiring, so the query is mocked rather than pulling in a database client.
-vi.mock('@/lib/cases/search', () => ({ searchCases: mocks.searchCases }));
+vi.mock('@/lib/cases/search', () => ({
+  searchCases: mocks.searchCases,
+  isNonLatin: (value: string) => /[\u4e00-\u9fff]/.test(value),
+}));
 vi.mock('@/lib/runs/evidence-repository', () => ({
   searchThreadEvidence: mocks.searchThreadEvidence,
 }));
@@ -290,5 +293,24 @@ describe('search_cases', () => {
 
     expect(output.items).toEqual([]);
     expect(output.note).toContain('不要把它当成');
+  });
+});
+
+describe('search_cases · language', () => {
+  it('says the library is English-only instead of reporting no precedent', async () => {
+    // The loader crawls English sites only; 「发票」 would match nothing and the
+    // model would read that as "nobody built this".
+    const { createChatTools } = await import('./tools');
+    const tools = createChatTools({ threadId: 1 });
+
+    const output = (await tools.search_cases.execute?.(
+      { q: '发票 记账' },
+      { toolCallId: 'call-3', messages: [], context: undefined },
+    )) as { items: unknown[]; note?: string };
+
+    expect(output.items).toEqual([]);
+    expect(output.note).toContain('英文');
+    expect(output.note).toContain('不代表没有先例');
+    expect(mocks.searchCases).not.toHaveBeenCalled();
   });
 });

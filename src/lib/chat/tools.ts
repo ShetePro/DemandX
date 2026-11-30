@@ -1,7 +1,7 @@
 import { tool, type Tool } from 'ai';
 import { z } from 'zod';
 
-import { searchCases, type CaseHit } from '@/lib/cases/search';
+import { isNonLatin, searchCases, type CaseHit } from '@/lib/cases/search';
 import { signalEnum } from '@/lib/db/schema/evidence';
 import { searchThreadEvidence } from '@/lib/runs/evidence-repository';
 import {
@@ -185,6 +185,16 @@ async function queryEvidence(
  * wants anything. The note spells that out so a reply cannot imply otherwise.
  */
 async function searchCasesTool(input: SearchCasesInput): Promise<{ items: CaseHit[]; note?: string }> {
+  // The library is English-only; a Chinese keyword would silently match nothing.
+  // Translate the topic to English first, and say so, instead of reporting
+  // 「没有先例」 for what is really a language mismatch.
+  if (input.q !== undefined && isNonLatin(input.q)) {
+    return {
+      items: [],
+      note: '案例库只收录英文站点（Starter Story / Indie Hackers / Baremetrics），中文关键词匹配不到。请把主题翻成英文再查一次（例如「发票」→ invoice，「库存同步」→ inventory sync）；这只是关键词语言问题，不代表没有先例。',
+    };
+  }
+
   const found = await searchCases({
     ...(input.q === undefined ? {} : { q: input.q }),
     ...(input.minRevenue === undefined ? {} : { minRevenue: input.minRevenue }),

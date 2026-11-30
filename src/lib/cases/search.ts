@@ -138,9 +138,22 @@ export async function searchCases(input: CaseSearchInput = {}): Promise<Result<C
           wordMatches.map((clause) => sql`case when ${clause} then 1 else 0 end`),
           sql` + `,
         )})`;
+  /**
+   * At least two words must hit when the query has two or more.
+   *
+   * One-word matching let 「invoice accounting」 return an email-template story,
+   * because `accounting` stems to `account` and the page said "account
+   * interface". A query with 3–6 words still only needs 2, so the question-
+   * shaped queries the model sends keep working — but a two-word query is now
+   * all-or-nothing, which is what a user means by it.
+   */
+  const threshold = Math.min(2, wordMatches.length);
   if (wordMatches.length > 0) {
     const anyMatch = or(...wordMatches);
     if (anyMatch !== undefined) conditions.push(anyMatch);
+  }
+  if (threshold >= 2) {
+    conditions.push(sql`${relevance} >= ${threshold}`);
   }
 
   if (input.minRevenue !== undefined) {
@@ -185,6 +198,15 @@ export async function searchCases(input: CaseSearchInput = {}): Promise<Result<C
     const detail = typeof state === 'string' ? ` (SQLSTATE ${state})` : '';
     return fail('STORAGE_FAILED', `检索案例库失败${detail}`);
   }
+}
+
+/**
+ * The loader only crawls English pages, so a Chinese keyword can never match.
+ * Reported as a fact rather than as an empty result: 「没有先例」 and 「你用了中文」
+ * are different answers and only one of them is actionable.
+ */
+export function isNonLatin(query: string): boolean {
+  return /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(query);
 }
 
 /** Library size and coverage, for the empty-state copy and the chat note. */

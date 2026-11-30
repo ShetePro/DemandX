@@ -457,6 +457,11 @@ TEST_DATABASE_URL=postgres://demandx:demandx@127.0.0.1:5433/demandx_test pnpm te
 - **哪些页面有渠道**：只有 `/businesses/` 调研档案有增长卡（1,973 条里 1,060 条带 chip，54%）；
   `/stories/` 创始人访谈没有这个结构，`indiehackers` / `baremetrics` 也不发布渠道，都存空数组。
   所以「有明确渠道」的检索结果一定偏向 profile，这不是数据错误，回答里要说明。
+- **两词查询需全命中**：`accounting` 词干化成 `account` 会命中「account interface」，让
+  「invoice accounting」返回一个邮件模板故事。词数 ≥2 时要求至少命中 2 个词（3–6 词也只要 2 个，
+  保持整句提问可用）。
+- **案例库只有英文**：5,336 条全部来自英文站点，中文关键词必然 0 结果。`search_cases` 遇到
+  中日韩字符时直接说明「请翻成英文再查」，并强调这不代表没有先例。
 - **空结果必须说明**：返回「案例库没有匹配先例，换更宽的关键词，或调低门槛；不要把它当成
   没有市场」，而不是让模型自己编。
 

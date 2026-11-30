@@ -124,6 +124,26 @@ suite('case library search', () => {
     expect(question.value[0]?.title).toBe('Invoicing for freelancers');
   });
 
+  it('does not let one loose stem carry a two-word query', async () => {
+    // 「invoice accounting」 matched an email-template story because `accounting`
+    // stems to `account` and the prose said "account interface". Two-word
+    // queries now need both words.
+    await seed({
+      source: 'starterstory',
+      slug: 'email',
+      title: 'Email template SaaS',
+      summary: 'We redesigned the account interface for enterprises',
+      category: null,
+      businessModel: null,
+      revenueMonth: 500_000,
+      customers: null,
+    });
+
+    const found = await search.searchCases({ q: 'invoice accounting' });
+    if (!found.ok) throw new Error(found.message);
+    expect(found.value).toEqual([]);
+  });
+
   it('filters by minimum revenue without treating an unstated figure as zero', async () => {
     await seed({
       source: 'indiehackers',
