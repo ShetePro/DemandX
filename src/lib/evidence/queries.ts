@@ -140,6 +140,51 @@ export async function listEvidence({
 }
 
 /**
+ * One row by id, for a citation anchor opened in the conversation.
+ *
+ * Deliberately not scoped to a run: the anchor is just `e<id>`, and the drawer
+ * that receives it has no run to filter by. The claim-side whitelist stays where
+ * it belongs (`src/lib/report/assemble.ts`), so a cross-run id can be *read*
+ * here without ever becoming a citable claim.
+ */
+export async function getEvidenceById(id: number): Promise<Result<EvidenceListItem | null>> {
+  // The caller parses the anchor; a malformed id is a caller bug, not a
+  // quota failure, so it reads as "no such row" rather than inventing a code.
+  if (!Number.isSafeInteger(id) || id <= 0) return ok(null);
+
+  try {
+    const rows = await db
+      .select({
+        id: evidence.id,
+        runId: evidence.runId,
+        quote: evidence.quote,
+        quoteOffset: evidence.quoteOffset,
+        platform: evidence.platform,
+        publishedAt: evidence.publishedAt,
+        signal: evidence.signal,
+        firstHand: evidence.firstHand,
+        priceMentioned: evidence.priceMentioned,
+        supports: evidence.supports,
+        doesNotProve: evidence.doesNotProve,
+        rejectedReason: evidence.rejectedReason,
+        createdAt: evidence.createdAt,
+        sourceUrl: sources.canonicalUrl,
+        contentHash: sources.contentHash,
+      })
+      .from(evidence)
+      .innerJoin(sources, eq(evidence.sourceId, sources.id))
+      .where(eq(evidence.id, id))
+      .limit(1);
+
+    const row = rows[0];
+    if (row === undefined) return ok(null);
+    return ok({ ...row, signal: row.signal as Signal, priceMentioned: priceOf(row.priceMentioned) });
+  } catch (error) {
+    return storageFailure('读取证据', error);
+  }
+}
+
+/**
  * The two counters partition the run's evidence: only a null
  * `rejected_reason` is accepted, so `accepted + rejected` is the total.
  */

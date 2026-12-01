@@ -20,6 +20,9 @@ import {
   type Result,
 } from '@/lib/runs/repository';
 import { toChatMessages } from '@/lib/chat/history';
+import { sliceQuoteHighlight } from '@/lib/evidence/highlight';
+import { getEvidenceById } from '@/lib/evidence/queries';
+import { readSnapshotText, SnapshotError } from '@/lib/evidence/snapshot';
 import type { ChatMessage } from '@/lib/chat/types';
 import { enqueueS1 } from '@/lib/runs/queue';
 
@@ -173,4 +176,80 @@ export async function startResearchAction(raw: unknown): Promise<Result<CreateRe
   }
 
   return created;
+}
+
+
+/** One evidence row as the citation drawer renders it; `null` when it is gone. */
+export interface CitationDetail {
+  id: number;
+  runId: number;
+  platform: string;
+  signal: string;
+  firstHand: boolean;
+  publishedAt: string | null;
+  createdAt: string;
+  quote: string;
+  /** Server-cut fragments around the quote; `null` when the snapshot is gone. */
+  highlight: { before: string; quote: string; after: string } | null;
+  supports: string | null;
+  doesNotProve: string | null;
+  rejectedReason: string | null;
+  priceMentioned: { amount: number; currency: string } | null;
+  contentHash: string;
+  sourceUrl: string;
+}
+
+const citationIdSchema = z.number().int().positive();
+
+/**
+ * What the conversation's citation drawer shows.
+ *
+ * Without this the drawer could only say 「在证据库中查看」 and send the reader to
+ * another page — the quote, its snapshot context and whether the operator
+ * rejected it are exactly what a citation is supposed to prove. The snapshot is
+ * cut on the server, so the browser still never receives the full page text.
+ */
+export async function loadCitationAction(
+  rawId: unknown,
+): Promise<{ ok: true; value: CitationDetail | null } | { ok: false; code: string; message: string }> {
+  const parsed = citationIdSchema.safeParse(rawId);
+  if (!parsed.success) return { ok: false, code: 'VALIDATION_FAILED', message: '证据 id 无效' };
+
+  const row = await getEvidenceById(parsed.data);
+  if (!row.ok) return { ok: false, code: row.code, message: row.message };
+  if (row.value === null) return { ok: true, value: null };
+
+  const item = row.value;
+  let highlight: CitationDetail['highlight'] = null;
+  if (item.rejectedReason === null && item.quoteOffset !== null) {
+    try {
+      const text = await readSnapshotText(item.contentHash);
+      highlight = sliceQuoteHighlight(text, item.quoteOffset, item.quote);
+    } catch (error) {
+      // A missing snapshot is a degraded row, not a failure: the quote is still
+      // the stored quote, it just cannot be shown in context.
+      if (!(error instanceof SnapshotError)) throw error;
+    }
+  }
+
+  return {
+    ok: true,
+    value: {
+      id: item.id,
+      runId: item.runId,
+      platform: item.platform,
+      signal: item.signal,
+      firstHand: item.firstHand,
+      publishedAt: item.publishedAt === null ? null : item.publishedAt.toISOString(),
+      createdAt: item.createdAt.toISOString(),
+      quote: item.quote,
+      highlight,
+      supports: item.supports,
+      doesNotProve: item.doesNotProve,
+      rejectedReason: item.rejectedReason,
+      priceMentioned: item.priceMentioned,
+      contentHash: item.contentHash,
+      sourceUrl: item.sourceUrl,
+    },
+  };
 }

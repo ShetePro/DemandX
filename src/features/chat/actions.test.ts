@@ -21,6 +21,15 @@ vi.mock('@/lib/runs/repository', () => ({
 
 vi.mock('@/lib/runs/queue', () => ({ enqueueS1: mocks.enqueueS1 }));
 
+// The citation loader is the one action that touches the evidence table; this
+// suite is about message persistence, so it is stubbed rather than connecting
+// Postgres at import time.
+vi.mock('@/lib/evidence/queries', () => ({ getEvidenceById: vi.fn() }));
+vi.mock('@/lib/evidence/snapshot', () => ({
+  readSnapshotText: vi.fn(),
+  SnapshotError: class SnapshotError extends Error {},
+}));
+
 describe('appendAssistantMessageAction', () => {
   it('rejects a part type the transcript cannot render', async () => {
     await expect(
