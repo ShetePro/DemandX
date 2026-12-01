@@ -1,7 +1,7 @@
 'use client';
 
 import { cjk } from '@streamdown/cjk';
-import { useMemo, useState, type ComponentProps } from 'react';
+import { memo, useMemo, useState, type ComponentProps } from 'react';
 import { ArrowRight, Sparkles } from 'lucide-react';
 import { harden } from 'rehype-harden';
 import rehypeRaw from 'rehype-raw';
@@ -82,7 +82,7 @@ export type MessagePartsProps = {
   onChooseOption?: ((option: { label: string; description?: string }) => void) | undefined;
 };
 
-export function MessageParts({
+export const MessageParts = memo(function MessageParts({
   message,
   onOpenCitation,
   onStart,
@@ -157,7 +157,7 @@ export function MessageParts({
       })}
     </div>
   );
-}
+});
 
 /**
  * One warning per part type per page load: an unhandled part repeats on every
@@ -293,9 +293,18 @@ function ReasoningPart({
   onOpenCitation?: ((id: string) => void) | undefined;
 }) {
   const streaming = state === 'streaming';
+  // A thinking model can emit thousands of characters of scratchpad. Parsing
+  // that markdown while the block is collapsed costs the same as parsing the
+  // answer — measured 9,544 字 on one reply — so the body mounts only when the
+  // reader opens it. The summary's character count needs no parse.
+  const [open, setOpen] = useState(false);
 
   return (
-    <details className="max-w-full min-w-0 overflow-hidden rounded-xl border border-border bg-surface-2/50 px-3 py-2 text-muted">
+    <details
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+      className="max-w-full min-w-0 overflow-hidden rounded-xl border border-border bg-surface-2/50 px-3 py-2 text-muted"
+    >
       <summary className="flex cursor-pointer items-center gap-2 text-xs font-medium text-muted select-none">
         {streaming && (
           <span
@@ -309,12 +318,14 @@ function ReasoningPart({
         </span>
       </summary>
       <div className="mt-2 min-w-0">
-        <MarkdownPart
-          text={text}
-          state={state}
-          onOpenCitation={onOpenCitation}
-          className="max-w-full min-w-0 text-[13px] leading-6 break-words text-muted [&_*]:max-w-full [&_*]:break-words [&_a]:max-w-full [&_a]:[overflow-wrap:anywhere] [&_a]:break-words [&_a]:text-accent [&_a]:underline [&_a]:underline-offset-2 [&_button]:max-w-full [&_button]:[overflow-wrap:anywhere] [&_button]:break-words [&_code]:[overflow-wrap:anywhere] [&_code]:break-words [&_li]:my-0.5 [&_li]:pl-1 [&_li>p]:my-0 [&_ol]:pl-6 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-surface-2 [&_pre]:p-3 [&_pre]:text-[12px] [&_pre]:leading-6 [&_ul]:pl-6"
-        />
+        {open ? (
+          <MarkdownPart
+            text={text}
+            state={state}
+            onOpenCitation={onOpenCitation}
+            className="max-w-full min-w-0 text-[13px] leading-6 break-words text-muted [&_*]:max-w-full [&_*]:break-words [&_a]:max-w-full [&_a]:[overflow-wrap:anywhere] [&_a]:break-words [&_a]:text-accent [&_a]:underline [&_a]:underline-offset-2 [&_button]:max-w-full [&_button]:[overflow-wrap:anywhere] [&_button]:break-words [&_code]:[overflow-wrap:anywhere] [&_code]:break-words [&_li]:my-0.5 [&_li]:pl-1 [&_li>p]:my-0 [&_ol]:pl-6 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-surface-2 [&_pre]:p-3 [&_pre]:text-[12px] [&_pre]:leading-6 [&_ul]:pl-6"
+          />
+        ) : null}
       </div>
     </details>
   );

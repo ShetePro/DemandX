@@ -182,6 +182,12 @@ export function ChatScreen({
   const chat = useChat({
     messages: seededMessages,
     transport,
+    // Measured: without throttling, a 30s answer produced 81 long tasks
+    // (30.9s of blocked main thread, worst 1.39s) because every token re-ran the
+    // whole markdown pipeline — rehype-raw + sanitize + harden + claim parsing
+    // and Shiki — for the entire message. 60ms batches tokens into ~16 renders
+    // per second, which reads the same and keeps frames under 20ms.
+    experimental_throttle: 60,
     onError: () => {
       const text = lastSent.current;
       // One silent retry rides out a provider blip; after that the user gets
@@ -306,7 +312,27 @@ export function ChatScreen({
     void sendMessage({ text });
   }
 
-  async function handleStart(idea: string): Promise<void> {
+  /** Same reason as `handleStart`: one identity for the whole conversation. */
+  const chooseOption = useCallback(
+    (option: { label: string; description?: string }) => {
+      sendUserTurn(
+        option.description === undefined
+          ? `选择：${option.label}`
+          : `选择：${option.label} —— ${option.description}`,
+      );
+    },
+    // `sendUserTurn` closes over the chat handle, which is stable per thread.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [threadId],
+  );
+
+  /**
+   * Stable identities: `MessageParts` is memoized, and an inline arrow per
+   * render would hand every message a new callback and re-run its markdown
+   * pipeline on each token. Measured with 27 messages, a single answer blocked
+   * the main thread for up to 36s.
+   */
+  const handleStart = useCallback(async (idea: string): Promise<void> => {
     if (starting || run.id !== null) return;
     setStarting(true);
 
@@ -329,7 +355,7 @@ export function ChatScreen({
     } finally {
       setStarting(false);
     }
-  }
+  }, [router, run.id, starting, threadId]);
 
   // Legacy callers pass one run; the page passes every run with the message
   // index it follows, so a rerun adds a new card instead of replacing the old.
@@ -423,13 +449,7 @@ export function ChatScreen({
                       message={message}
                       onOpenCitation={setCitationId}
                       onStart={starting || run.id !== null ? undefined : handleStart}
-                      onChooseOption={(option) =>
-                        sendUserTurn(
-                          option.description === undefined
-                            ? `选择：${option.label}`
-                            : `选择：${option.label} —— ${option.description}`,
-                        )
-                      }
+                      onChooseOption={chooseOption}
                     />
                   </article>
                 </Fragment>

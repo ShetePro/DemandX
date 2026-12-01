@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -225,7 +225,20 @@ describe('MessageParts', () => {
     expect(details).not.toHaveAttribute('open');
     expect(screen.getByText('思考过程')).toBeVisible();
     expect(container.textContent).toContain('正在思考');
-    // Still one click away, and still rendered for a reader who opens it.
+    // Collapsed means *not parsed*: a thinking model can emit thousands of
+    // characters, and rendering its markdown while nobody is looking costs the
+    // same as rendering the answer.
+    expect(container.textContent).not.toContain('先看价格页，再看招聘帖。');
+
+    // Opening it is what triggers the parse (jsdom has no native <details>
+    // toggle, so the state change is driven the same way the browser does it).
+    act(() => {
+      const detailsEl = container.querySelector('details');
+      if (detailsEl !== null) {
+        detailsEl.open = true;
+        detailsEl.dispatchEvent(new Event('toggle'));
+      }
+    });
     expect(container.textContent).toContain('先看价格页，再看招聘帖。');
   });
 
@@ -241,7 +254,7 @@ describe('MessageParts', () => {
     expect(details).not.toHaveAttribute('open');
     expect(screen.getByText('思考过程')).toBeVisible();
     expect(container.textContent).not.toContain('正在思考');
-    expect(container.textContent).toContain('先看价格页，再看招聘帖。');
+    expect(container.textContent).not.toContain('先看价格页，再看招聘帖。');
   });
 
   it('merges consecutive reasoning parts into one block', () => {
@@ -255,7 +268,8 @@ describe('MessageParts', () => {
     );
 
     expect(container.querySelectorAll('details')).toHaveLength(1);
-    expect(container.textContent).toContain('先看价格页。再看招聘帖。');
+    // One block, so the merged length is what the summary reports.
+    expect(container.textContent).toContain('12 字');
   });
 
   it('skips an unknown part instead of throwing, warning once', () => {
