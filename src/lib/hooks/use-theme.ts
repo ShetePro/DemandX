@@ -1,13 +1,10 @@
 'use client';
 
-import { useTheme as useNextTheme } from 'next-themes';
 import { useCallback } from 'react';
 
-/** Theme the user picked; `system` follows the OS preference. */
-export type Theme = 'light' | 'dark' | 'system';
+export type { ResolvedTheme, Theme } from '@/lib/theme/context';
 
-/** Theme actually applied to the document. */
-export type ResolvedTheme = 'light' | 'dark';
+import { useThemeContext, type ResolvedTheme, type Theme } from '@/lib/theme/context';
 
 export interface ThemeControls {
   theme: Theme;
@@ -18,18 +15,15 @@ export interface ThemeControls {
 }
 
 /**
- * Typed wrapper around next-themes' `useTheme`. Components must use this hook
- * instead of importing `next-themes` directly, so the storage strategy and
- * attribute name stay in one place.
+ * Typed accessor for the app's theme state. Components use this hook instead of
+ * the provider directly, so the storage key and attribute name stay in
+ * `src/lib/theme/bootstrap.ts`.
  *
  * `resolved` is only known after hydration; render theme-dependent markup
  * behind a mounted flag to keep server and client output identical.
  */
 export function useTheme(): ThemeControls {
-  const { theme, resolvedTheme, setTheme } = useNextTheme();
-
-  const activeTheme: Theme = theme === 'light' || theme === 'dark' ? theme : 'system';
-  const resolved: ResolvedTheme = resolvedTheme === 'dark' ? 'dark' : 'light';
+  const { theme: activeTheme, resolved, setTheme } = useThemeContext();
 
   const toggle = useCallback(
     () => setTheme(resolved === 'dark' ? 'light' : 'dark'),

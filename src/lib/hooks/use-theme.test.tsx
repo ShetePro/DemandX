@@ -17,12 +17,16 @@ afterEach(() => {
 });
 
 describe('useTheme', () => {
-  it('resolves the system theme to light when the OS prefers light', () => {
+  it('reports the system choice without touching the document before a change', () => {
+    // The first paint is the layout's job now (`THEME_BOOTSTRAP` runs in the
+    // document head before React exists). The provider owns only what the user
+    // picks, so mounting it must not rewrite the attribute behind the
+    // bootstrap's back — doing so is what caused a flash of the wrong theme.
     const { result } = renderHook(() => useTheme(), { wrapper: ThemeProvider });
 
     expect(result.current.theme).toBe('system');
     expect(result.current.resolved).toBe('light');
-    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(document.documentElement.dataset.theme).toBeUndefined();
   });
 
   it('toggles to dark and back to light, updating the document attribute', () => {

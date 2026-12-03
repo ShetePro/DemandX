@@ -26,7 +26,9 @@ describe('ThemeToggle', () => {
     );
 
     const button = screen.getByRole('button', { name: /切换到深色/ });
-    expect(document.documentElement.dataset.theme).toBe('light');
+    // The attribute is the layout bootstrap's job; a mounted provider must not
+    // rewrite it (that is what caused the wrong-theme flash).
+    expect(document.documentElement.dataset.theme).toBeUndefined();
 
     await user.click(button);
 

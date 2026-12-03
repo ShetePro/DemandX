@@ -251,6 +251,7 @@ S3 归纳需求与 S4 评级打分优先使用 quality 链；单次调用 90 秒
 - **思考模型与 token 预算**：`content` 为空但带 `reasoning_content` 时按 `truncated` 处理（不是 `empty`），链路会用双倍 `max_tokens` 重试同一模型；S3 聚类 2500→6000 token / 90→180 s，S4 800→4000 token / 90→150 s。实测 run #253 的 S3 四次尝试全部 timeout/empty，就是这个原因。
 - **长文档不再被截断**：以前 `maxOutputTokens: 6000` + `stopWhen: stepCountIs(5)` 让「写一份完整规格书」在第 387 行被切断，页面只能给「重新生成」——而它会撞同一个上限。现在 (1) 上限 8000，(2) `stopWhen` 只统计**正文步**（工具调用不占答案额度），(3) `prepareStep` 在 `finishReason === 'length'` 时注入「从截断处继续写，不要重复、不要重新开头」，最多 5 个正文步；(4) 工具额度用尽时 `activeTools: []` 强制进入正文。实测同一请求：16,468 字写入、续写生效、不再误判为「没写完」。
 - **整篇文档被包进一个代码块**：模型会把规格书整体放进 ``` 围栏，渲染成一块 14,024px 高、要横向滚动的墙。两处修：提示词明确「长篇文档用正常 Markdown，只有真正的代码才进围栏」；样式给 `pre` 加 `max-h-[28rem] overflow-auto`，任何长代码块都在框内滚动而不是撑爆页面。实测同一答案：8 个小节、代码块 424px。
+- **主题引导脚本由服务端输出**：`next-themes` 在客户端组件里渲染 `<script>`，React 19 不执行它并报「Encountered a script tag while rendering React component」。现在引导脚本在 `src/app/layout.tsx` 的 `<head>` 里由服务端输出（`src/lib/theme/bootstrap.ts` 的常量），首次绘制前就设好 `data-theme` 与 `color-scheme`；`ThemeProvider` 只负责用户选择（localStorage `theme`），不再改写属性——那正是闪烁的来源。已移除 `next-themes` 依赖。
 - **流式渲染开销（实测）**：一轮 30 s 的回答原本在主线程上留下 **81 个长任务、累计阻塞 30.9 s、最长单个 1.39 s**（Chrome 因此弹「页面无响应」）。三个原因实测确认并已修：
   1. 每个 token 都重渲染**整份**消息列表（27 条消息），每条重跑 markdown 管线（rehype-raw → 引用注入 → sanitize → claim 解析），成本 O(历史长度)。`MessageParts` 加 `memo` + 回调 `useCallback` 后，已完成消息不再重解析。
   2. `useChat` 未节流：`experimental_throttle: 60` 把 token 合批到约 16 次/秒，视觉无差别。
